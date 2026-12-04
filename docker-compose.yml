@@ -1,4 +1,51 @@
 name: medicitas
+
+# -----------------------------------------------------------------------------
+# Etapa 2 · Configuración común de los servicios de Airflow (E2-6)
+# -----------------------------------------------------------------------------
+# Los jobs PySpark corren con spark-submit en modo local dentro de estos
+# contenedores (§2), con el mismo catálogo y volumen que el Thrift Server.
+x-airflowCommon: &airflowCommon
+  build: ./analytics/docker/airflow
+  image: medicitas-airflow:local
+  user: "185:0"
+  environment: &airflowEnvironment
+    AIRFLOW__CORE__EXECUTOR: LocalExecutor
+    AIRFLOW__DATABASE__SQL_ALCHEMY_CONN: postgresql+psycopg2://airflowService:${AIRFLOW_DB_PASSWORD}@analyticsMetadataDB:5432/airflowMetadata
+    AIRFLOW__CORE__FERNET_KEY: ${AIRFLOW_FERNET_KEY}
+    AIRFLOW__WEBSERVER__SECRET_KEY: ${AIRFLOW_WEBSERVER_SECRET_KEY}
+    AIRFLOW__CORE__LOAD_EXAMPLES: "false"
+    AIRFLOW__CORE__DAGS_ARE_PAUSED_AT_CREATION: "true"
+    # E2-6 · Una sola ejecución activa por DAG: dos cargas no se solapan.
+    AIRFLOW__CORE__MAX_ACTIVE_RUNS_PER_DAG: "1"
+    AIRFLOW__WEBSERVER__EXPOSE_CONFIG: "false"
+    AIRFLOW__SCHEDULER__ENABLE_HEALTH_CHECK: "true"
+    SPARK_CONF_DIR: /opt/medicitas/sparkConf
+    MEDICITAS_LAKEHOUSE_DIR: /opt/medicitas/lakehouse
+    PYTHONPATH: /opt/medicitas
+    # E2-2 · Origen: el OLTP por la red interna, con la cuenta de permisos mínimos.
+    MEDICITAS_OLTP_HOST: postgresDB
+    MEDICITAS_OLTP_PORT: "5432"
+    MEDICITAS_OLTP_DB: ${POSTGRES_DB}
+    MEDICITAS_EXTRACTOR_PASSWORD: ${MEDICITAS_EXTRACTOR_PASSWORD}
+    # E2-2 · Puntos de control y registro de lotes, fuera del OLTP.
+    ANALYTICS_CONTROL_DB_HOST: analyticsMetadataDB
+    ANALYTICS_CONTROL_DB_PASSWORD: ${ANALYTICS_CONTROL_DB_PASSWORD}
+  volumes:
+    - ./analytics/dags:/opt/airflow/dags:ro
+    - ./analytics/jobs:/opt/medicitas/jobs:ro
+    - ./analytics/extraction:/opt/medicitas/extraction:ro
+    - ./analytics/docker/spark/conf:/opt/medicitas/sparkConf:ro
+    - lakehouseData:/opt/medicitas/lakehouse
+    - airflowLogs:/opt/airflow/logs
+  depends_on:
+    airflowInit:
+      condition: service_completed_successfully
+    hiveMetastore:
+      condition: service_healthy
+    postgres:
+      condition: service_healthy
+
 services:
   postgres:
     image: postgres:16
@@ -14,6 +61,7 @@ services:
       - MEDICITAS_CLINIC_ADMIN_PASSWORD=${MEDICITAS_CLINIC_ADMIN_PASSWORD}
       - MEDICITAS_RECEPTION_PASSWORD=${MEDICITAS_RECEPTION_PASSWORD}
       - MEDICITAS_PROFESSIONAL_PASSWORD=${MEDICITAS_PROFESSIONAL_PASSWORD}
+      - MEDICITAS_EXTRACTOR_PASSWORD=${MEDICITAS_EXTRACTOR_PASSWORD}
     command:
       - postgres
       - -c
@@ -26,6 +74,7 @@ services:
       - ./db/docker/initdb.sh:/docker-entrypoint-initdb.d/initdb.sh:ro
       - ./db/schema:/schema:ro
       - ./db/seed:/seed:ro
+      - ./analytics/oltp:/analyticsOltp:ro
       - postgresData:/var/lib/postgresql/data
     healthcheck:
       test:
@@ -111,6 +160,185 @@ services:
       keycloakService:
         condition: service_started
     restart: unless-stopped
+
+  # ===========================================================================
+  # Etapa 2 · Capa analítica OLAP (servicios adicionales; lo anterior no cambia)
+  # ===========================================================================
+  # ---------------------------------------------------------------------------
+  # lakehouseInit · prepara el volumen compartido (una vez por arranque)
+  # ---------------------------------------------------------------------------
+  lakehouseInit:
+    image: apache/spark:3.5.5
+    container_name: lakehouseInit
+    user: "0:0"
+    entrypoint: ["/bin/sh", "-c"]
+    command:
+      - mkdir -p /opt/medicitas/lakehouse/warehouse && chown 185:0 /opt/medicitas/lakehouse /opt/medicitas/lakehouse/warehouse && chmod 775 /opt/medicitas/lakehouse /opt/medicitas/lakehouse/warehouse
+    volumes:
+      - lakehouseData:/opt/medicitas/lakehouse
+    restart: "no"
+
+  # ---------------------------------------------------------------------------
+  # analyticsMetadataDB · metadatos de Hive, Airflow, Superset y control (§2)
+  # ---------------------------------------------------------------------------
+  analyticsMetadataDB:
+    image: postgres:16
+    container_name: analyticsMetadataDB
+    environment:
+      POSTGRES_USER: postgres
+      POSTGRES_PASSWORD: ${ANALYTICS_METADATA_POSTGRES_PASSWORD}
+      POSTGRES_DB: postgres
+      HIVE_METASTORE_DB_PASSWORD: ${HIVE_METASTORE_DB_PASSWORD}
+      AIRFLOW_DB_PASSWORD: ${AIRFLOW_DB_PASSWORD}
+      SUPERSET_DB_PASSWORD: ${SUPERSET_DB_PASSWORD}
+      ANALYTICS_CONTROL_DB_PASSWORD: ${ANALYTICS_CONTROL_DB_PASSWORD}
+    volumes:
+      - ./analytics/docker/metadataDatabase/initMetadataDatabases.sh:/docker-entrypoint-initdb.d/initMetadataDatabases.sh:ro
+      - analyticsMetadataData:/var/lib/postgresql/data
+    healthcheck:
+      test:
+        - CMD-SHELL
+        - >-
+          pg_isready -h 127.0.0.1 -U postgres -q
+          && psql -h 127.0.0.1 -U postgres -tAc
+          "SELECT 1 FROM pg_database WHERE datname = 'analyticsControl'" | grep -qx 1
+      interval: 5s
+      timeout: 5s
+      retries: 10
+      start_period: 30s
+    restart: unless-stopped
+
+  # ---------------------------------------------------------------------------
+  # hiveMetastore · catálogo persistente de las tablas Parquet (E2-7)
+  # ---------------------------------------------------------------------------
+  hiveMetastore:
+    build: ./analytics/docker/hiveMetastore
+    image: medicitas-hive-metastore:local
+    container_name: hiveMetastore
+    environment:
+      HIVE_METASTORE_DB_PASSWORD: ${HIVE_METASTORE_DB_PASSWORD}
+    volumes:
+      - lakehouseData:/opt/medicitas/lakehouse
+    depends_on:
+      analyticsMetadataDB:
+        condition: service_healthy
+      lakehouseInit:
+        condition: service_completed_successfully
+    healthcheck:
+      test: ["CMD-SHELL", "bash -c 'exec 3<>/dev/tcp/127.0.0.1/9083'"]
+      interval: 5s
+      timeout: 5s
+      retries: 20
+      start_period: 60s
+    restart: unless-stopped
+
+  # ---------------------------------------------------------------------------
+  # sparkThriftServer · endpoint Spark SQL (protocolo HiveServer2) para Superset
+  # ---------------------------------------------------------------------------
+  sparkThriftServer:
+    image: apache/spark:3.5.5
+    container_name: sparkThriftServer
+    user: "185:0"
+    environment:
+      SPARK_NO_DAEMONIZE: "true"
+      HOME: /tmp
+    command:
+      - /opt/spark/sbin/start-thriftserver.sh
+      - --driver-memory
+      - ${SPARK_THRIFT_DRIVER_MEMORY}
+      - --hiveconf
+      - hive.server2.thrift.port=10000
+      - --hiveconf
+      - hive.server2.thrift.bind.host=0.0.0.0
+    volumes:
+      - ./analytics/docker/spark/conf:/opt/spark/conf:ro
+      - lakehouseData:/opt/medicitas/lakehouse
+    depends_on:
+      hiveMetastore:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD-SHELL", "/opt/spark/bin/beeline -u jdbc:hive2://127.0.0.1:10000 -e 'SELECT 1' >/dev/null 2>&1"]
+      interval: 10s
+      timeout: 30s
+      retries: 20
+      start_period: 60s
+    restart: unless-stopped
+
+  # ---------------------------------------------------------------------------
+  # Airflow · orquestación del ETL (E2-6)
+  # ---------------------------------------------------------------------------
+  airflowInit:
+    <<: *airflowCommon
+    container_name: airflowInit
+    entrypoint: ["/opt/medicitas/initAirflow.sh"]
+    command: []
+    environment:
+      <<: *airflowEnvironment
+      AIRFLOW_ADMIN_USER: ${AIRFLOW_ADMIN_USER}
+      AIRFLOW_ADMIN_PASSWORD: ${AIRFLOW_ADMIN_PASSWORD}
+    depends_on:
+      analyticsMetadataDB:
+        condition: service_healthy
+    restart: "no"
+
+  airflowScheduler:
+    <<: *airflowCommon
+    container_name: airflowScheduler
+    command: scheduler
+    healthcheck:
+      test: ["CMD-SHELL", "curl -sf http://127.0.0.1:8974/health"]
+      interval: 15s
+      timeout: 10s
+      retries: 10
+      start_period: 60s
+    restart: unless-stopped
+
+  airflowWebserver:
+    <<: *airflowCommon
+    container_name: airflowWebserver
+    command: webserver
+    ports:
+      - "${AIRFLOW_HOST_PORT}:8080"
+    healthcheck:
+      test: ["CMD-SHELL", "curl -sf http://127.0.0.1:8080/health"]
+      interval: 15s
+      timeout: 10s
+      retries: 10
+      start_period: 60s
+    restart: unless-stopped
+
+  # ---------------------------------------------------------------------------
+  # superset · dashboard de indicadores (E2-9) con roles y RLS (E2-10)
+  # ---------------------------------------------------------------------------
+  superset:
+    build: ./analytics/docker/superset
+    image: medicitas-superset:local
+    container_name: superset
+    command: ["/bin/bash", "-c", "/app/docker/initSuperset.sh && exec /usr/bin/run-server.sh"]
+    environment:
+      SUPERSET_SECRET_KEY: ${SUPERSET_SECRET_KEY}
+      SUPERSET_DB_PASSWORD: ${SUPERSET_DB_PASSWORD}
+      SUPERSET_ADMIN_USER: ${SUPERSET_ADMIN_USER}
+      SUPERSET_ADMIN_PASSWORD: ${SUPERSET_ADMIN_PASSWORD}
+    ports:
+      - "${SUPERSET_HOST_PORT}:8088"
+    depends_on:
+      analyticsMetadataDB:
+        condition: service_healthy
+      sparkThriftServer:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD-SHELL", "curl -sf http://127.0.0.1:8088/health"]
+      interval: 15s
+      timeout: 10s
+      retries: 20
+      start_period: 90s
+    restart: unless-stopped
+
 volumes:
   postgresData:
+  # Etapa 2
+  lakehouseData:
+  analyticsMetadataData:
+  airflowLogs:
   

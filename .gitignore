@@ -229,3 +229,9 @@ PY-Etapa1-OLTP.md
 documentacions/
 .vscode/
 Enunciado_OLD/
+docs/etapa2/
+analytics/dags/
+analytics/extraction/
+analytics/jobs/
+analytics/tests/
+

@@ -94,6 +94,28 @@ medicitasInitdb() {
     fi
 
     echo "Initdb.sh: schema and seed applied"
+
+    # -------------------------------------------------------------------------
+    # Etapa 2 · extensión aditiva del OLTP para la extracción (E2-1, E2-2, §2)
+    # -------------------------------------------------------------------------
+    local analyticsOltpDir="${MEDICITAS_ANALYTICS_OLTP_DIR:-/analyticsOltp}"
+
+    if [ -d "$analyticsOltpDir" ]; then
+        if [ -z "${MEDICITAS_EXTRACTOR_PASSWORD:-}" ]; then
+            echo "Initdb.sh ERROR: Missing environment variables: MEDICITAS_EXTRACTOR_PASSWORD" >&2
+            return 1
+        fi
+
+        for file in "$analyticsOltpDir"/*.sql; do
+            [ -e "$file" ] || continue
+            echo "Initdb.sh: applying analytics $(basename "$file")"
+            applyAsSuperuser \
+                -v extractorPassword="$MEDICITAS_EXTRACTOR_PASSWORD" \
+                -f "$file"
+        done
+
+        echo "Initdb.sh: analytics extension applied"
+    fi
 }
 
 

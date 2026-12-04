@@ -1,0 +1,13 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!--
+  MediCitas · Etapa 2 · Cliente de catálogo de Spark
+  §2, E2-7 · Jobs PySpark y Spark Thrift Server comparten ESTE archivo: ambos
+  usan el mismo Hive Metastore remoto, así una tabla registrada por un job es
+  consultable por nombre desde una sesión nueva del Thrift Server (CA1).
+-->
+<configuration>
+    <property>
+        <name>hive.metastore.uris</name>
+        <value>thrift://hiveMetastore:9083</value>
+    </property>
+</configuration>
