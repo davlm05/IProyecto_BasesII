@@ -15,8 +15,12 @@ superset fab create-admin \
 
 superset init
 
+superset import-dashboards \
+	--username "$SUPERSET_ADMIN_USER" \
+    --path /opt/medicitas/superset/medicitas-dashboards.zip
+
 superset set-database-uri \
-    --database_name "medicitasWarehouse" \
+    --database_name "SparkThriftServerMediCitas" \
     --uri "hive://sparkThriftServer:10000/default"
 
 echo "initSuperset: Superset ready"

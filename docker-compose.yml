@@ -322,6 +322,8 @@ services:
       SUPERSET_DB_PASSWORD: ${SUPERSET_DB_PASSWORD}
       SUPERSET_ADMIN_USER: ${SUPERSET_ADMIN_USER}
       SUPERSET_ADMIN_PASSWORD: ${SUPERSET_ADMIN_PASSWORD}
+    volumes:  
+      - ./analytics/docker/superset:/opt/medicitas/superset:ro
     ports:
       - "${SUPERSET_HOST_PORT}:8088"
     depends_on:
