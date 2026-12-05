@@ -230,8 +230,4 @@ documentacions/
 .vscode/
 Enunciado_OLD/
 docs/etapa2/
-analytics/dags/
-analytics/extraction/
-analytics/jobs/
-analytics/tests/
 

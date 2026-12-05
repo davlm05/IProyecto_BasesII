@@ -1,0 +1,352 @@
+{
+  "batchID": "20260120T120000000000Z-control1",
+  "batchKind": "initial",
+  "sourceName": "medicitasOltp",
+  "extractionSchemaVersion": 1,
+  "window": {
+    "fromChangeSequenceExclusive": 0,
+    "toChangeSequenceInclusive": 100,
+    "cutAt": "2026-01-20T12:00:00+00:00"
+  },
+  "format": {
+    "type": "csv",
+    "encoding": "UTF-8",
+    "header": true,
+    "delimiter": ",",
+    "quote": "\"",
+    "nullValue": "campo vacío sin comillas",
+    "timestampFormat": "yyyy-MM-dd'T'HH:mm:ss.SSSSSS'Z'",
+    "timestampZone": "UTC"
+  },
+  "entities": {
+    "appointments": {
+      "file": "appointments.csv",
+      "isIncremental": true,
+      "keyColumns": [
+        "clinicID",
+        "appointmentID"
+      ],
+      "columns": [
+        {
+          "name": "clinicID",
+          "sourceType": "uuid",
+          "sparkType": "string",
+          "isNullable": false
+        },
+        {
+          "name": "appointmentID",
+          "sourceType": "uuid",
+          "sparkType": "string",
+          "isNullable": false
+        },
+        {
+          "name": "professionalID",
+          "sourceType": "uuid",
+          "sparkType": "string",
+          "isNullable": false
+        },
+        {
+          "name": "serviceID",
+          "sourceType": "uuid",
+          "sparkType": "string",
+          "isNullable": false
+        },
+        {
+          "name": "appointmentStatusPK",
+          "sourceType": "text",
+          "sparkType": "string",
+          "isNullable": false
+        },
+        {
+          "name": "startAt",
+          "sourceType": "timestamptz",
+          "sparkType": "timestamp",
+          "isNullable": false
+        },
+        {
+          "name": "endAt",
+          "sourceType": "timestamptz",
+          "sparkType": "timestamp",
+          "isNullable": false
+        },
+        {
+          "name": "durationMinutes",
+          "sourceType": "smallint",
+          "sparkType": "short",
+          "isNullable": false
+        },
+        {
+          "name": "createdAt",
+          "sourceType": "timestamptz",
+          "sparkType": "timestamp",
+          "isNullable": false
+        },
+        {
+          "name": "updatedAt",
+          "sourceType": "timestamptz",
+          "sparkType": "timestamp",
+          "isNullable": false
+        },
+        {
+          "name": "cancelledAt",
+          "sourceType": "timestamptz",
+          "sparkType": "timestamp",
+          "isNullable": true
+        },
+        {
+          "name": "outcomeRecordedAt",
+          "sourceType": "timestamptz",
+          "sparkType": "timestamp",
+          "isNullable": true
+        },
+        {
+          "name": "rescheduledToAppointmentID",
+          "sourceType": "uuid",
+          "sparkType": "string",
+          "isNullable": true
+        },
+        {
+          "name": "changeSequence",
+          "sourceType": "bigint",
+          "sparkType": "long",
+          "isNullable": false
+        }
+      ],
+      "recordCount": 14,
+      "sha256": "62f4a62499ca24f95b83671056f98e0d00ae92be357120fdd8aeb63d485f8e00"
+    },
+    "clinics": {
+      "file": "clinics.csv",
+      "isIncremental": false,
+      "keyColumns": [
+        "clinicID"
+      ],
+      "columns": [
+        {
+          "name": "clinicID",
+          "sourceType": "uuid",
+          "sparkType": "string",
+          "isNullable": false
+        },
+        {
+          "name": "code",
+          "sourceType": "text",
+          "sparkType": "string",
+          "isNullable": false
+        },
+        {
+          "name": "name",
+          "sourceType": "text",
+          "sparkType": "string",
+          "isNullable": false
+        },
+        {
+          "name": "timeZone",
+          "sourceType": "text",
+          "sparkType": "string",
+          "isNullable": false
+        },
+        {
+          "name": "isActive",
+          "sourceType": "boolean",
+          "sparkType": "boolean",
+          "isNullable": false
+        },
+        {
+          "name": "createdAt",
+          "sourceType": "timestamptz",
+          "sparkType": "timestamp",
+          "isNullable": false
+        },
+        {
+          "name": "updatedAt",
+          "sourceType": "timestamptz",
+          "sparkType": "timestamp",
+          "isNullable": false
+        }
+      ],
+      "recordCount": 3,
+      "sha256": "bef70d8d1bf7a95949ffc30118828809541a4c45224e0279437afe8021712c61"
+    },
+    "professionals": {
+      "file": "professionals.csv",
+      "isIncremental": false,
+      "keyColumns": [
+        "clinicID",
+        "professionalID"
+      ],
+      "columns": [
+        {
+          "name": "clinicID",
+          "sourceType": "uuid",
+          "sparkType": "string",
+          "isNullable": false
+        },
+        {
+          "name": "professionalID",
+          "sourceType": "uuid",
+          "sparkType": "string",
+          "isNullable": false
+        },
+        {
+          "name": "specialtyID",
+          "sourceType": "uuid",
+          "sparkType": "string",
+          "isNullable": false
+        },
+        {
+          "name": "fullName",
+          "sourceType": "text",
+          "sparkType": "string",
+          "isNullable": false
+        },
+        {
+          "name": "isActive",
+          "sourceType": "boolean",
+          "sparkType": "boolean",
+          "isNullable": false
+        },
+        {
+          "name": "createdAt",
+          "sourceType": "timestamptz",
+          "sparkType": "timestamp",
+          "isNullable": false
+        },
+        {
+          "name": "updatedAt",
+          "sourceType": "timestamptz",
+          "sparkType": "timestamp",
+          "isNullable": false
+        }
+      ],
+      "recordCount": 5,
+      "sha256": "e081c2dc9525b4e26de7b6572050c984fc257f6ec7ee16313751bced388b3707"
+    },
+    "services": {
+      "file": "services.csv",
+      "isIncremental": false,
+      "keyColumns": [
+        "clinicID",
+        "serviceID"
+      ],
+      "columns": [
+        {
+          "name": "clinicID",
+          "sourceType": "uuid",
+          "sparkType": "string",
+          "isNullable": false
+        },
+        {
+          "name": "serviceID",
+          "sourceType": "uuid",
+          "sparkType": "string",
+          "isNullable": false
+        },
+        {
+          "name": "specialtyID",
+          "sourceType": "uuid",
+          "sparkType": "string",
+          "isNullable": false
+        },
+        {
+          "name": "name",
+          "sourceType": "text",
+          "sparkType": "string",
+          "isNullable": false
+        },
+        {
+          "name": "durationMinutes",
+          "sourceType": "smallint",
+          "sparkType": "short",
+          "isNullable": false
+        },
+        {
+          "name": "isActive",
+          "sourceType": "boolean",
+          "sparkType": "boolean",
+          "isNullable": false
+        },
+        {
+          "name": "createdAt",
+          "sourceType": "timestamptz",
+          "sparkType": "timestamp",
+          "isNullable": false
+        },
+        {
+          "name": "updatedAt",
+          "sourceType": "timestamptz",
+          "sparkType": "timestamp",
+          "isNullable": false
+        }
+      ],
+      "recordCount": 7,
+      "sha256": "1505b744a05be5ebeaa332aaef683e5894d050623cc8a5767bbba0b4f2cd4cd7"
+    },
+    "specialties": {
+      "file": "specialties.csv",
+      "isIncremental": false,
+      "keyColumns": [
+        "specialtyID"
+      ],
+      "columns": [
+        {
+          "name": "specialtyID",
+          "sourceType": "uuid",
+          "sparkType": "string",
+          "isNullable": false
+        },
+        {
+          "name": "code",
+          "sourceType": "text",
+          "sparkType": "string",
+          "isNullable": false
+        },
+        {
+          "name": "name",
+          "sourceType": "text",
+          "sparkType": "string",
+          "isNullable": false
+        }
+      ],
+      "recordCount": 4,
+      "sha256": "6cabf806283d1130daf2fe89c1c33f6f567c47c42b937bdba1441a74fff7cf0e"
+    },
+    "appointmentStatuses": {
+      "file": "appointmentStatuses.csv",
+      "isIncremental": false,
+      "keyColumns": [
+        "appointmentStatusPK"
+      ],
+      "columns": [
+        {
+          "name": "appointmentStatusPK",
+          "sourceType": "text",
+          "sparkType": "string",
+          "isNullable": false
+        },
+        {
+          "name": "name",
+          "sourceType": "text",
+          "sparkType": "string",
+          "isNullable": false
+        },
+        {
+          "name": "isFinal",
+          "sourceType": "boolean",
+          "sparkType": "boolean",
+          "isNullable": false
+        },
+        {
+          "name": "occupiesSlot",
+          "sourceType": "boolean",
+          "sparkType": "boolean",
+          "isNullable": false
+        }
+      ],
+      "recordCount": 5,
+      "sha256": "64a7c71980d5eecec1997ebfcc2701841313aece7e5165f668905857be67a753"
+    }
+  },
+  "status": "completed",
+  "controlDataSet": true
+}

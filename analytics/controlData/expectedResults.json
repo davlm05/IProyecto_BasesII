@@ -1,0 +1,466 @@
+{
+  "description": "Resultados esperados del conjunto de control para extracción y ETL (§4, CA3, CA4, CA5, §5). Calculados a mano en docs/etapa2/ConjuntoControl.md; no se derivan de buildControlBatches.py ni del ETL (R5).",
+  "processingSequence": [
+    "20260120T120000000000Z-control1",
+    "20260220T120000000000Z-control2",
+    "20260405T120000000000Z-control3",
+    "20260220T120000000000Z-control2",
+    "20260405T120000000000Z-control3"
+  ],
+  "clinics": {
+    "norte": "11111111-0001-cccc-0000-000000000001",
+    "sur": "22222222-0001-cccc-0000-000000000001",
+    "andina": "33333333-0001-cccc-0000-000000000001"
+  },
+  "batchCounts": {
+    "20260120T120000000000Z-control1": {
+      "read": 14,
+      "rejected": 1,
+      "duplicatesDiscarded": 0,
+      "valid": 13,
+      "applied": 13,
+      "affectedPartitions": [
+        "2026-01",
+        "2026-02"
+      ]
+    },
+    "20260220T120000000000Z-control2": {
+      "read": 19,
+      "rejected": 6,
+      "duplicatesDiscarded": 2,
+      "valid": 11,
+      "applied": 11,
+      "affectedPartitions": [
+        "2026-01",
+        "2026-02",
+        "2026-03"
+      ]
+    },
+    "20260405T120000000000Z-control3": {
+      "read": 8,
+      "rejected": 0,
+      "duplicatesDiscarded": 0,
+      "valid": 8,
+      "applied": 8,
+      "affectedPartitions": [
+        "2026-02",
+        "2026-03",
+        "2026-04"
+      ]
+    },
+    "reprocess:20260220T120000000000Z-control2": {
+      "read": 19,
+      "rejected": 6,
+      "duplicatesDiscarded": 2,
+      "valid": 11,
+      "applied": 0,
+      "affectedPartitions": []
+    },
+    "reprocess:20260405T120000000000Z-control3": {
+      "read": 8,
+      "rejected": 0,
+      "duplicatesDiscarded": 0,
+      "valid": 8,
+      "applied": 0,
+      "affectedPartitions": []
+    }
+  },
+  "finalFacts": [
+    {
+      "appointmentID": "11111111-0050-cccc-0000-000000000001",
+      "status": "attended",
+      "scheduledMonth": "2026-01",
+      "sourceChangeSequence": 10,
+      "bookingLeadHours": 168,
+      "professionalVersion": [
+        "11111111-0020-cccc-0000-000000000001",
+        1
+      ]
+    },
+    {
+      "appointmentID": "11111111-0050-cccc-0000-000000000002",
+      "status": "absent",
+      "scheduledMonth": "2026-01",
+      "sourceChangeSequence": 11,
+      "bookingLeadHours": 192,
+      "professionalVersion": [
+        "11111111-0020-cccc-0000-000000000001",
+        1
+      ]
+    },
+    {
+      "appointmentID": "11111111-0050-cccc-0000-000000000003",
+      "status": "cancelled",
+      "scheduledMonth": "2026-01",
+      "sourceChangeSequence": 12,
+      "bookingLeadHours": 120,
+      "professionalVersion": [
+        "11111111-0020-cccc-0000-000000000002",
+        1
+      ]
+    },
+    {
+      "appointmentID": "11111111-0050-cccc-0000-000000000004",
+      "status": "attended",
+      "scheduledMonth": "2026-01",
+      "sourceChangeSequence": 110,
+      "bookingLeadHours": 408,
+      "professionalVersion": [
+        "11111111-0020-cccc-0000-000000000001",
+        1
+      ]
+    },
+    {
+      "appointmentID": "11111111-0050-cccc-0000-000000000005",
+      "status": "rescheduled",
+      "scheduledMonth": "2026-02",
+      "sourceChangeSequence": 111,
+      "bookingLeadHours": 432,
+      "professionalVersion": [
+        "11111111-0020-cccc-0000-000000000002",
+        1
+      ],
+      "rescheduledToAppointmentID": "11111111-0050-cccc-0000-000000000006"
+    },
+    {
+      "appointmentID": "11111111-0050-cccc-0000-000000000006",
+      "status": "attended",
+      "scheduledMonth": "2026-02",
+      "sourceChangeSequence": 201,
+      "bookingLeadHours": 357,
+      "professionalVersion": [
+        "11111111-0020-cccc-0000-000000000002",
+        1
+      ],
+      "rescheduledFromAppointmentID": "11111111-0050-cccc-0000-000000000005"
+    },
+    {
+      "appointmentID": "11111111-0050-cccc-0000-000000000007",
+      "status": "cancelled",
+      "scheduledMonth": "2026-02",
+      "sourceChangeSequence": 113,
+      "bookingLeadHours": 408,
+      "professionalVersion": [
+        "11111111-0020-cccc-0000-000000000001",
+        1
+      ]
+    },
+    {
+      "appointmentID": "11111111-0050-cccc-0000-000000000008",
+      "status": "attended",
+      "scheduledMonth": "2026-02",
+      "sourceChangeSequence": 202,
+      "bookingLeadHours": 288,
+      "professionalVersion": [
+        "11111111-0020-cccc-0000-000000000001",
+        2
+      ]
+    },
+    {
+      "appointmentID": "11111111-0050-cccc-0000-000000000009",
+      "status": "absent",
+      "scheduledMonth": "2026-03",
+      "sourceChangeSequence": 203,
+      "bookingLeadHours": 552,
+      "professionalVersion": [
+        "11111111-0020-cccc-0000-000000000001",
+        2
+      ]
+    },
+    {
+      "appointmentID": "11111111-0050-cccc-0000-000000000010",
+      "status": "reserved",
+      "scheduledMonth": "2026-03",
+      "sourceChangeSequence": 204,
+      "bookingLeadHours": 600,
+      "professionalVersion": [
+        "11111111-0020-cccc-0000-000000000001",
+        2
+      ]
+    },
+    {
+      "appointmentID": "11111111-0050-cccc-0000-000000000011",
+      "status": "attended",
+      "scheduledMonth": "2026-03",
+      "sourceChangeSequence": 205,
+      "bookingLeadHours": 168,
+      "professionalVersion": [
+        "11111111-0020-cccc-0000-000000000002",
+        1
+      ]
+    },
+    {
+      "appointmentID": "22222222-0050-cccc-0000-000000000001",
+      "status": "attended",
+      "scheduledMonth": "2026-01",
+      "sourceChangeSequence": 20,
+      "bookingLeadHours": 144,
+      "professionalVersion": [
+        "22222222-0020-cccc-0000-000000000001",
+        1
+      ]
+    },
+    {
+      "appointmentID": "22222222-0050-cccc-0000-000000000002",
+      "status": "attended",
+      "scheduledMonth": "2026-01",
+      "sourceChangeSequence": 21,
+      "bookingLeadHours": 167,
+      "professionalVersion": [
+        "22222222-0020-cccc-0000-000000000001",
+        1
+      ]
+    },
+    {
+      "appointmentID": "22222222-0050-cccc-0000-000000000003",
+      "status": "absent",
+      "scheduledMonth": "2026-01",
+      "sourceChangeSequence": 22,
+      "bookingLeadHours": 144,
+      "professionalVersion": [
+        "22222222-0020-cccc-0000-000000000002",
+        1
+      ]
+    },
+    {
+      "appointmentID": "22222222-0050-cccc-0000-000000000004",
+      "status": "cancelled",
+      "scheduledMonth": "2026-01",
+      "sourceChangeSequence": 23,
+      "bookingLeadHours": 120,
+      "professionalVersion": [
+        "22222222-0020-cccc-0000-000000000002",
+        1
+      ]
+    },
+    {
+      "appointmentID": "22222222-0050-cccc-0000-000000000005",
+      "status": "rescheduled",
+      "scheduledMonth": "2026-01",
+      "sourceChangeSequence": 26,
+      "bookingLeadHours": 168,
+      "professionalVersion": [
+        "22222222-0020-cccc-0000-000000000002",
+        1
+      ],
+      "rescheduledToAppointmentID": "22222222-0050-cccc-0000-000000000006"
+    },
+    {
+      "appointmentID": "22222222-0050-cccc-0000-000000000006",
+      "status": "absent",
+      "scheduledMonth": "2026-02",
+      "sourceChangeSequence": 130,
+      "bookingLeadHours": 528,
+      "professionalVersion": [
+        "22222222-0020-cccc-0000-000000000002",
+        1
+      ],
+      "rescheduledFromAppointmentID": "22222222-0050-cccc-0000-000000000005"
+    },
+    {
+      "appointmentID": "22222222-0050-cccc-0000-000000000007",
+      "status": "attended",
+      "scheduledMonth": "2026-02",
+      "sourceChangeSequence": 131,
+      "bookingLeadHours": 528,
+      "professionalVersion": [
+        "22222222-0020-cccc-0000-000000000001",
+        1
+      ]
+    },
+    {
+      "appointmentID": "33333333-0050-cccc-0000-000000000001",
+      "status": "cancelled",
+      "scheduledMonth": "2026-02",
+      "sourceChangeSequence": 140,
+      "bookingLeadHours": 192,
+      "professionalVersion": [
+        "33333333-0020-cccc-0000-000000000001",
+        1
+      ]
+    },
+    {
+      "appointmentID": "33333333-0050-cccc-0000-000000000002",
+      "status": "reserved",
+      "scheduledMonth": "2026-02",
+      "sourceChangeSequence": 141,
+      "bookingLeadHours": 216,
+      "professionalVersion": [
+        "33333333-0020-cccc-0000-000000000001",
+        1
+      ]
+    },
+    {
+      "appointmentID": "33333333-0050-cccc-0000-000000000003",
+      "status": "rescheduled",
+      "scheduledMonth": "2026-03",
+      "sourceChangeSequence": 212,
+      "bookingLeadHours": 336,
+      "professionalVersion": [
+        "33333333-0020-cccc-0000-000000000001",
+        2
+      ],
+      "rescheduledToAppointmentID": "33333333-0050-cccc-0000-000000000004"
+    },
+    {
+      "appointmentID": "33333333-0050-cccc-0000-000000000004",
+      "status": "reserved",
+      "scheduledMonth": "2026-04",
+      "sourceChangeSequence": 211,
+      "bookingLeadHours": 816,
+      "professionalVersion": [
+        "33333333-0020-cccc-0000-000000000001",
+        2
+      ],
+      "rescheduledFromAppointmentID": "33333333-0050-cccc-0000-000000000003"
+    },
+    {
+      "appointmentID": "33333333-0050-cccc-0000-000000000005",
+      "status": "attended",
+      "scheduledMonth": "2026-02",
+      "sourceChangeSequence": 213,
+      "bookingLeadHours": 168,
+      "professionalVersion": [
+        "33333333-0020-cccc-0000-000000000001",
+        1
+      ]
+    }
+  ],
+  "factCountByPartition": {
+    "2026-01": 9,
+    "2026-02": 9,
+    "2026-03": 4,
+    "2026-04": 1
+  },
+  "quarantine": [
+    {
+      "batchID": "20260120T120000000000Z-control1",
+      "appointmentID": "11111111-0050-cccc-0000-000000000091",
+      "changeSequence": 30,
+      "reason": "missingRequiredField:professionalID"
+    },
+    {
+      "batchID": "20260220T120000000000Z-control2",
+      "appointmentID": "11111111-0050-cccc-0000-000000000092",
+      "changeSequence": 117,
+      "reason": "unknownStatus"
+    },
+    {
+      "batchID": "20260220T120000000000Z-control2",
+      "appointmentID": "11111111-0050-cccc-0000-000000000093",
+      "changeSequence": 118,
+      "reason": "missingProfessional"
+    },
+    {
+      "batchID": "20260220T120000000000Z-control2",
+      "appointmentID": "11111111-0050-cccc-0000-000000000094",
+      "changeSequence": 119,
+      "reason": "invalidSchedule"
+    },
+    {
+      "batchID": "20260220T120000000000Z-control2",
+      "appointmentID": "11111111-0050-cccc-0000-000000000095",
+      "changeSequence": 120,
+      "reason": "dateOutOfRange"
+    },
+    {
+      "batchID": "20260220T120000000000Z-control2",
+      "appointmentID": "11111111-0050-cccc-0000-000000000096",
+      "changeSequence": 121,
+      "reason": "missingService"
+    },
+    {
+      "batchID": "20260220T120000000000Z-control2",
+      "appointmentID": "11111111-0050-cccc-0000-000000000097",
+      "changeSequence": 122,
+      "reason": "invalidFormat:createdAt"
+    }
+  ],
+  "dimProfessional": [
+    {
+      "professionalSK": 1,
+      "professionalID": "11111111-0020-cccc-0000-000000000001",
+      "versionNumber": 1,
+      "specialtyCode": "generalMedicine",
+      "validFromUtc": "1900-01-01T00:00:00Z",
+      "validToUtc": "2026-02-10T15:00:00Z",
+      "isCurrentVersion": false,
+      "fullName": "Dra. Ana Control"
+    },
+    {
+      "professionalSK": 2,
+      "professionalID": "11111111-0020-cccc-0000-000000000002",
+      "versionNumber": 1,
+      "specialtyCode": "dermatology",
+      "validFromUtc": "1900-01-01T00:00:00Z",
+      "validToUtc": "9999-12-31T00:00:00Z",
+      "isCurrentVersion": true,
+      "fullName": "Dr. Bruno Control"
+    },
+    {
+      "professionalSK": 3,
+      "professionalID": "22222222-0020-cccc-0000-000000000001",
+      "versionNumber": 1,
+      "specialtyCode": "cardiology",
+      "validFromUtc": "1900-01-01T00:00:00Z",
+      "validToUtc": "9999-12-31T00:00:00Z",
+      "isCurrentVersion": true,
+      "fullName": "Dra. Carla Control"
+    },
+    {
+      "professionalSK": 4,
+      "professionalID": "22222222-0020-cccc-0000-000000000002",
+      "versionNumber": 1,
+      "specialtyCode": "generalMedicine",
+      "validFromUtc": "1900-01-01T00:00:00Z",
+      "validToUtc": "9999-12-31T00:00:00Z",
+      "isCurrentVersion": true,
+      "fullName": "Dr. Diego Control Rojas"
+    },
+    {
+      "professionalSK": 5,
+      "professionalID": "33333333-0020-cccc-0000-000000000001",
+      "versionNumber": 1,
+      "specialtyCode": "pediatrics",
+      "validFromUtc": "1900-01-01T00:00:00Z",
+      "validToUtc": "2026-02-20T12:00:00Z",
+      "isCurrentVersion": false,
+      "fullName": "Dra. Elena Control"
+    },
+    {
+      "professionalSK": 6,
+      "professionalID": "11111111-0020-cccc-0000-000000000001",
+      "versionNumber": 2,
+      "specialtyCode": "pediatrics",
+      "validFromUtc": "2026-02-10T15:00:00Z",
+      "validToUtc": "9999-12-31T00:00:00Z",
+      "isCurrentVersion": true,
+      "fullName": "Dra. Ana Control"
+    },
+    {
+      "professionalSK": 7,
+      "professionalID": "33333333-0020-cccc-0000-000000000001",
+      "versionNumber": 2,
+      "specialtyCode": "generalMedicine",
+      "validFromUtc": "2026-02-20T12:00:00Z",
+      "validToUtc": "9999-12-31T00:00:00Z",
+      "isCurrentVersion": true,
+      "fullName": "Dra. Elena Control"
+    }
+  ],
+  "appointmentsBySpecialtyVersion": {
+    "norte": {
+      "generalMedicine": 4,
+      "pediatrics": 3,
+      "dermatology": 4
+    },
+    "sur": {
+      "cardiology": 3,
+      "generalMedicine": 4
+    },
+    "andina": {
+      "pediatrics": 3,
+      "generalMedicine": 2
+    }
+  }
+}

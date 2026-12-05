@@ -35,6 +35,8 @@ x-airflowCommon: &airflowCommon
     - ./analytics/dags:/opt/airflow/dags:ro
     - ./analytics/jobs:/opt/medicitas/jobs:ro
     - ./analytics/extraction:/opt/medicitas/extraction:ro
+    # §4 · Conjunto de control: lotes sintéticos y su instalador.
+    - ./analytics/controlData:/opt/medicitas/controlData:ro
     - ./analytics/docker/spark/conf:/opt/medicitas/sparkConf:ro
     - lakehouseData:/opt/medicitas/lakehouse
     - airflowLogs:/opt/airflow/logs

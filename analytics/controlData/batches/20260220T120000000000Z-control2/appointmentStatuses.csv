@@ -1,0 +1,6 @@
+"appointmentStatusPK","name","isFinal","occupiesSlot"
+"reserved","Reservada","false","true"
+"attended","Atendida","true","true"
+"absent","Ausente","true","true"
+"cancelled","Cancelada","true","false"
+"rescheduled","Reprogramada","true","false"

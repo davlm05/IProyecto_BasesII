@@ -1,0 +1,4 @@
+"clinicID","code","name","timeZone","isActive","createdAt","updatedAt"
+"11111111-0001-cccc-0000-000000000001","control-norte","Clínica Control Norte","America/Costa_Rica","true","2025-12-01T12:00:00.000000Z","2025-12-01T12:00:00.000000Z"
+"22222222-0001-cccc-0000-000000000001","control-sur","Clínica Control Sur","America/Costa_Rica","true","2025-12-01T12:00:00.000000Z","2025-12-01T12:00:00.000000Z"
+"33333333-0001-cccc-0000-000000000001","control-andina","Clínica Control Andina","America/Bogota","true","2025-12-01T12:00:00.000000Z","2025-12-01T12:00:00.000000Z"
