@@ -1,5 +1,6 @@
 # Indicadores
 Se manejan cuatro indicadores principales en el Dashboard:
+
 	1. Cantidad de citas
 	2. Tasa de ausentismo
 	3. Tasa de cancelación
