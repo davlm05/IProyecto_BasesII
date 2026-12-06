@@ -46,11 +46,6 @@ class TestExtraction(unittest.TestCase):
 
     
     def testIncrementalBatchCapturesNewAndModifiedAppointment(self):
-        """E2-1, E2-2, CA2, CA4 (cambios en citas existentes).
-        Preparación: reservar una cita por la API, extraer; cancelarla, extraer.
-        Esperado: el primer lote la trae 'reserved'; el segundo, la MISMA cita
-        'cancelled' con una versión mayor; ventanas contiguas y punto de
-        control igual al corte del último lote."""
         appointmentID = self.apiClient.reserveAppointment()
         firstBatch = self.extractSuccessfully()
         reservedRow = findAppointment(readBatchRows(firstBatch["batchID"], "appointments.csv"), appointmentID)
@@ -72,9 +67,6 @@ class TestExtraction(unittest.TestCase):
 
     
     def testRunWithoutChangesExtractsNoAppointments(self):
-        """E2-2, CA3. Preparación: dos ejecuciones seguidas sin cambios en el OLTP.
-        Esperado: ambos lotes sin citas, el punto de control no se mueve y la
-        instantánea de dimensiones viaja igual (3 clínicas)."""
         checkpointBefore = readCheckpoint()
         for _ in range(2):
             summary = self.extractSuccessfully()
@@ -113,37 +105,17 @@ class TestExtraction(unittest.TestCase):
         return recoveryRun
 
     def testCrashWhileWritingDiscardsIncompleteBatch(self):
-        """E2-3, CA4. Preparación: reservar una cita; el extractor cae tras escribir
-        appointments.csv y antes del resto (sin manifiesto).
-        Esperado: punto de control intacto; la siguiente ejecución descarta el
-        directorio incompleto ('abandoned') y relee la ventana: la cita aparece
-        en un único lote confirmado."""
         self.assertInterruptedRunRecovers("afterAppointmentsWrite", "abandoned")
 
     def testCrashBeforePublishRereadsWindow(self):
-        """E2-3, CA4. Preparación: el extractor cae con el lote validado y su
-        manifiesto escritos pero aún en _inProgress.
-        Esperado: no se publica; la siguiente ejecución lo descarta y relee sin
-        perder ni duplicar la cita."""
         self.assertInterruptedRunRecovers("beforePublish", "abandoned")
 
     def testCrashBeforeCheckpointAdoptsPublishedBatch(self):
-        """E2-2, E2-3, CA4. Preparación: el extractor cae después de publicar el lote
-        en batches/ y antes de avanzar el punto de control.
-        Esperado: la siguiente ejecución verifica las sumas SHA-256 y ADOPTA ese
-        lote (punto de control = su corte); la cita no se repite en el lote nuevo."""
         recoveryRun = self.assertInterruptedRunRecovers("beforeCheckpoint", "adopted")
         self.assertEqual(recoveryRun["recordCounts"]["appointments"], 0)
 
     
     def testCutIncludesInFlightWriterAndDefersLateWriter(self):
-        """E2-2, CA4 (concurrencia y confirmaciones tardías).
-        Preparación: A actualiza una cita y retiene su transacción 3 s; durante
-        esa espera arranca el extractor (que retiene el corte 3 s); con el
-        corte tomado, C intenta actualizar otra cita.
-        Esperado: el corte espera a A y la incluye (versión de A <= corte);
-        C queda bloqueada hasta liberar el corte, recibe una versión > corte,
-        no aparece en ese lote y sí en el siguiente. Ninguna se pierde."""
         firstAppointmentID = self.apiClient.reserveAppointment()
         secondAppointmentID = self.apiClient.reserveAppointment()
         self.extractSuccessfully()
@@ -191,10 +163,6 @@ class TestExtraction(unittest.TestCase):
 
     
     def testOverlappingExtractionIsRejected(self):
-        """E2-6 (sin ejecuciones solapadas). Preparación: un extractor retiene el
-        corte 4 s y, mientras tanto, se lanza otro.
-        Esperado: el segundo falla de inmediato sin tocar el punto de control;
-        el primero termina bien."""
         firstExtractor = startExtractor("--pauseAfterCutSeconds", "4")
         time.sleep(1.5)
         returnCode, _, output = runExtractor()
@@ -206,10 +174,6 @@ class TestExtraction(unittest.TestCase):
 
     
     def testManifestDeclaresSchemaAndExcludesPatientData(self):
-        """E2-1, E2-3, E2-10. Preparación: un lote cualquiera.
-        Esperado: manifiesto 'completed' con id, ventana, esquema por columna,
-        conteo y suma SHA-256 por archivo; ninguna columna de paciente ni de
-        texto libre en el lote."""
         summary = self.extractSuccessfully()
         manifest = readBatchManifest(summary["batchID"])
 

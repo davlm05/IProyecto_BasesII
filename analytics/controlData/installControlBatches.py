@@ -1,14 +1,6 @@
 # =============================================================================
 # §4 · Instala el conjunto de control como lotes confirmados de su propio origen
 # =============================================================================
-# Copia los lotes del repositorio al volumen compartido y los registra como
-# "committed" en analyticsControl bajo el origen "controlDataSet". Desde ahí el
-# ETL los trata exactamente igual que los del OLTP (E2-2: solo lee lotes
-# confirmados), pero contra la base medicitasControlWarehouse.
-#
-# Para repetir la secuencia desde cero, antes:  spark-submit jobs/resetControlWarehouse.py
-#
-# Uso (dentro de airflowScheduler):  python -m controlData.installControlBatches
 import argparse
 import json
 import shutil

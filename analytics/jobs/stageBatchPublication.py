@@ -1,19 +1,6 @@
 # =============================================================================
-# E2-4, E2-5, E2-8 · Transformación de un lote en una publicación preparada
+# E2-4, E2-5, E2-8 · Transformación de uno o varios lotes en una publicación
 # =============================================================================
-# Tarea "transformación Spark" del DAG. Lee un lote "committed", lo valida
-# (cuarentena con motivo), deduplica, aplica la instantánea de dimensiones
-# (SCD tipo 2) y reconstruye SOLO las particiones del hecho que el lote toca.
-# Todo se escribe en _staging/<publicación>/: nada de lo visible cambia aquí.
-#
-# Carga inicial e incremental (E2-4) son el mismo código: el lote "initial"
-# es la ventana (0, corte]; los siguientes empiezan exactamente en ese corte.
-# Una cita que aparece en ambos se resuelve por versión: gana la mayor.
-#
-# Reproceso: con --batchID se puede volver a aplicar un lote ya publicado. Las
-# versiones iguales o menores que las publicadas no se aplican y su
-# instantánea de dimensiones no se compara, así el resultado no cambia (CA3).
-import argparse
 import shutil
 import sys
 import uuid
@@ -23,7 +10,6 @@ from pyspark.sql import functions as F
 
 from extraction.extractionSchema import (
     appointmentStatusesEntity,
-    appointmentsEntity,
     clinicsEntity,
     professionalsEntity,
     servicesEntity,
@@ -34,11 +20,11 @@ from jobs.appointmentTransformation import (
     buildFactRows,
     buildQuarantineRows,
     classifyAppointments,
+    keepLatestVersionPerAppointment,
+    readBatchRangeAppointments,
     readDimensionSnapshot,
-    readRawEntity,
     readVerifiedManifest,
     rebuildAffectedPartitions,
-    keepLatestVersionPerAppointment,
     selectAppliedFacts,
 )
 from jobs.dimensionBuilder import (
@@ -64,8 +50,6 @@ failureInjectionPoints = ("afterFactStaging",)
 
 
 def abandonUnpublishedPublication(control, sourceName: str) -> None:
-    # CA4 · Una preparación interrumpida o no publicada nunca fue visible: se
-    # descarta con su directorio y se vuelve a preparar desde lo publicado.
     active = controlStore.readActivePublication(control, sourceName)
     if active and active["status"] in ("staging", "staged", "validated"):
         controlStore.transitionPublication(control, active["publicationID"], active["status"], "abandoned",
@@ -73,7 +57,41 @@ def abandonUnpublishedPublication(control, sourceName: str) -> None:
         shutil.rmtree(active["stagingPath"], ignore_errors=True)
 
 
-def runStage(sourceName: str, requestedBatchID: str | None, runLabel: str | None,
+def applyDimensionSnapshots(spark, source, batchRange: list[dict], state: dict | None):
+    """§5 · Aplica en orden la instantánea de cada lote posterior a la última aplicada.
+
+    Cada instantánea se compara con la dimensión que dejó la anterior y usa el
+    corte del lote anterior aplicado como cota de inicio de vigencia, igual que
+    si los lotes se publicaran de a uno: así ninguna versión intermedia del
+    profesional se pierde. Las dimensiones son pequeñas; tras cada paso se
+    reducen a una partición y se trunca el linaje (localCheckpoint): cada paso
+    une lo existente con lo nuevo y, sin el coalesce, el número de particiones
+    se duplicaba por lote (32 lotes → 65 536 tareas por etapa, medido).
+    Devuelve (clínica, servicio, profesional, ¿se aplicó alguna?).
+    """
+    dimClinic = spark.table(source.qualifiedName(dimClinicTable))
+    dimService = spark.table(source.qualifiedName(dimServiceTable))
+    dimProfessional = spark.table(source.qualifiedName(dimProfessionalTable))
+    previousCutAt = state["dimensionCutAt"] if state else None
+    appliesDimensions = False
+    for batch in batchRange:
+        if state is not None and batch["toChangeSequence"] <= state["dimensionToChangeSequence"]:
+            continue
+        batchDirectory = batch["directory"]
+        specialties = readDimensionSnapshot(spark, batchDirectory, specialtiesEntity)
+        dimClinic = buildClinicDimension(
+            dimClinic, readDimensionSnapshot(spark, batchDirectory, clinicsEntity)).coalesce(1).localCheckpoint()
+        dimService = buildServiceDimension(
+            dimService, readDimensionSnapshot(spark, batchDirectory, servicesEntity), specialties).coalesce(1).localCheckpoint()
+        dimProfessional = buildProfessionalDimension(
+            dimProfessional, readDimensionSnapshot(spark, batchDirectory, professionalsEntity),
+            specialties, previousCutAt, batch["batchID"]).coalesce(1).localCheckpoint()
+        previousCutAt = batch["cutAt"]
+        appliesDimensions = True
+    return dimClinic, dimService, dimProfessional, appliesDimensions
+
+
+def runStage(sourceName: str, requestedBatchID: str | None, maximumBatches: int, runLabel: str | None,
              injectFailureAt: str | None) -> int:
     source = resolveWarehouseSource(sourceName)
     startedAt = datetime.now(timezone.utc)
@@ -85,62 +103,55 @@ def runStage(sourceName: str, requestedBatchID: str | None, runLabel: str | None
     recoverInterruptedPublication(spark, control, source)
     abandonUnpublishedPublication(control, sourceName)
 
-    # E2-2 · Solo lotes "committed"; sin parámetro, el siguiente pendiente.
     if requestedBatchID:
         batch = controlStore.readCommittedBatch(control, sourceName, requestedBatchID)
         if batch is None:
             raise RuntimeError(f"El lote {requestedBatchID} no está confirmado para {sourceName}.")
+        selectedBatches = [batch]
     else:
-        batch = controlStore.readNextPendingBatch(control, sourceName)
-        if batch is None:
-            controlStore.emitRunSummary("stage", {"sourceName": sourceName, "status": "nothingToStage"})
+        selectedBatches = controlStore.readPendingBatches(control, sourceName, maximumBatches)
+        if not selectedBatches:
+            controlStore.emitRunSummary("stage", {"sourceName": sourceName, "batchIDs": [], "batchCount": 0,
+                                                  "status": "nothingToStage"})
+            spark.stop()
             return 0
-    batchID = batch["batchID"]
-    batchDirectory = source.batchDirectory / batchID
-    manifest = readVerifiedManifest(batchDirectory)
-    batchCutAt = datetime.fromisoformat(manifest["window"]["cutAt"])
-    toChangeSequence = manifest["window"]["toChangeSequenceInclusive"]
 
-    # §5 · La instantánea solo se compara si es posterior a la última aplicada.
-    state = controlStore.readWarehouseState(control, sourceName)
-    appliesDimensions = state is None or toChangeSequence > state["dimensionToChangeSequence"]
-    previousCutAt = state["dimensionCutAt"] if state else None
+    batchRange = []
+    for batch in selectedBatches:
+        directory = source.batchDirectory / batch["batchID"]
+        manifest = readVerifiedManifest(directory)
+        batchRange.append({"batchID": batch["batchID"], "directory": directory,
+                           "toChangeSequence": manifest["window"]["toChangeSequenceInclusive"],
+                           "cutAt": datetime.fromisoformat(manifest["window"]["cutAt"])})
+    batchIDs = [batch["batchID"] for batch in batchRange]
+    lastBatch = batchRange[-1]
 
     publicationID = f"{startedAt:%Y%m%dT%H%M%S%f}-{uuid.uuid4().hex[:8]}"
     stagingRoot = source.stagingDirectory / publicationID
     controlStore.registerPublicationStarted(control, {
-        "publicationID": publicationID, "sourceName": sourceName, "batchID": batchID,
-        "isReprocess": controlStore.isBatchPublished(control, sourceName, batchID),
-        "batchToChangeSequence": toChangeSequence, "batchCutAt": batchCutAt,
+        "publicationID": publicationID, "sourceName": sourceName, "batchID": lastBatch["batchID"],
+        "batchIDs": batchIDs,
+        "isReprocess": any(controlStore.isBatchPublished(control, sourceName, batchID) for batchID in batchIDs),
+        "batchToChangeSequence": lastBatch["toChangeSequence"], "batchCutAt": lastBatch["cutAt"],
         "stagingPath": str(stagingRoot), "runLabel": runLabel,
     })
 
     # -------------------------------------------------------------------------
-    # Dimensiones: las publicadas, o reconstruidas con la instantánea del lote
+    # §5 · Dimensiones: las publicadas + las instantáneas del rango, en orden
     # -------------------------------------------------------------------------
-    statuses = readDimensionSnapshot(spark, batchDirectory, appointmentStatusesEntity)
+    state = controlStore.readWarehouseState(control, sourceName)
+    dimClinic, dimService, dimProfessional, appliesDimensions = applyDimensionSnapshots(
+        spark, source, batchRange, state)
+    # Catálogo estático de estados: el del lote más nuevo del rango.
+    statuses = readDimensionSnapshot(spark, lastBatch["directory"], appointmentStatusesEntity)
     statusCodes = [row["appointmentStatusPK"] for row in statuses.collect()]
-    publishedClinic = spark.table(source.qualifiedName(dimClinicTable))
-    publishedService = spark.table(source.qualifiedName(dimServiceTable))
-    publishedProfessional = spark.table(source.qualifiedName(dimProfessionalTable))
-    if appliesDimensions:
-        specialties = readDimensionSnapshot(spark, batchDirectory, specialtiesEntity)
-        dimClinic = buildClinicDimension(
-            publishedClinic, readDimensionSnapshot(spark, batchDirectory, clinicsEntity)).cache()
-        dimService = buildServiceDimension(
-            publishedService, readDimensionSnapshot(spark, batchDirectory, servicesEntity), specialties).cache()
-        dimProfessional = buildProfessionalDimension(
-            publishedProfessional, readDimensionSnapshot(spark, batchDirectory, professionalsEntity),
-            specialties, previousCutAt, batchID).cache()
-    else:
-        dimClinic, dimService, dimProfessional = publishedClinic, publishedService, publishedProfessional
 
     # -------------------------------------------------------------------------
-    # E2-5 · Validación, cuarentena y deduplicación
+    # E2-5 · Validación, cuarentena y deduplicación sobre la unión del rango
     # -------------------------------------------------------------------------
-    rawAppointments = readRawEntity(spark, batchDirectory, appointmentsEntity)
+    rawAppointments = readBatchRangeAppointments(spark, [batch["directory"] for batch in batchRange])
     classified = classifyAppointments(rawAppointments, statusCodes, dimClinic, dimProfessional, dimService).cache()
-    quarantineRows = buildQuarantineRows(classified, batchID)
+    quarantineRows = buildQuarantineRows(classified).cache()
     validAppointments = classified.filter(F.col("rejectionReason").isNull())
     latestAppointments = keepLatestVersionPerAppointment(validAppointments)
 
@@ -154,7 +165,7 @@ def runStage(sourceName: str, requestedBatchID: str | None, runLabel: str | None
     # -------------------------------------------------------------------------
     factTable = spark.table(source.qualifiedName(factAppointmentTable))
     factColumns = factTable.columns
-    incomingFacts = buildFactRows(latestAppointments, statuses, batchID)
+    incomingFacts = buildFactRows(latestAppointments, statuses)
     appliedFacts = selectAppliedFacts(incomingFacts, factTable, factColumns).cache()
     appliedCount = appliedFacts.count()
     monthRows = appliedFacts.select(F.col("scheduledMonth").alias("month")).union(
@@ -178,22 +189,24 @@ def runStage(sourceName: str, requestedBatchID: str | None, runLabel: str | None
                               "targetPath": str(source.tableDirectory(factAppointmentTable)
                                                 / f"scheduledMonth={month}" / f"publication={publicationID}")})
             else:
-                # Una partición que queda vacía porque su única cita cambió de mes.
                 items.append({"tableName": factAppointmentTable, "partitionValue": month, "action": "drop",
                               "expectedRowCount": 0})
     simulateCrashIf(injectFailureAt == "afterFactStaging", "afterFactStaging")
 
-    # E2-5 · La cuarentena del lote se reescribe completa: reprocesar no la duplica.
     if rejectedCount:
-        stagedQuarantinePath = stagingRoot / quarantineTable / f"sourceBatchID={batchID}"
-        quarantineRows.drop("sourceBatchID").coalesce(1).write.mode("overwrite").parquet(
-            fileUri(stagedQuarantinePath))
-        items.append({"tableName": quarantineTable, "partitionValue": batchID, "action": "replace",
-                      "expectedRowCount": rejectedCount, "stagingPath": str(stagedQuarantinePath),
-                      "targetPath": str(source.tableDirectory(quarantineTable) / f"sourceBatchID={batchID}"
-                                        / f"publication={publicationID}")})
+        stagedQuarantineRoot = stagingRoot / quarantineTable
+        (quarantineRows.repartition("sourceBatchID").write.mode("overwrite")
+         .partitionBy("sourceBatchID").parquet(fileUri(stagedQuarantineRoot)))
+        rejectedByBatch = {row["sourceBatchID"]: row["count"] for row in
+                           quarantineRows.groupBy("sourceBatchID").count().collect()}
+        for batchID in batchIDs:
+            if rejectedByBatch.get(batchID):
+                items.append({"tableName": quarantineTable, "partitionValue": batchID, "action": "replace",
+                              "expectedRowCount": rejectedByBatch[batchID],
+                              "stagingPath": str(stagedQuarantineRoot / f"sourceBatchID={batchID}"),
+                              "targetPath": str(source.tableDirectory(quarantineTable) / f"sourceBatchID={batchID}"
+                                                / f"publication={publicationID}")})
 
-    # E2-8 · Dimensiones pequeñas: se publican completas, con SK estables.
     wholeTables = {}
     if appliesDimensions:
         wholeTables = {dimClinicTable: dimClinic, dimServiceTable: dimService,
@@ -213,18 +226,31 @@ def runStage(sourceName: str, requestedBatchID: str | None, runLabel: str | None
                "affectedPartitions": affectedMonths}
     controlStore.registerPublicationStaged(control, publicationID, summary, items)
     controlStore.emitRunSummary("stage", {
-        "sourceName": sourceName, "publicationID": publicationID, "batchID": batchID, **summary,
-        "items": len(items), "elapsedSeconds": round((datetime.now(timezone.utc) - startedAt).total_seconds(), 3),
+        "sourceName": sourceName, "publicationID": publicationID, "batchID": lastBatch["batchID"],
+        "batchIDs": batchIDs, "batchCount": len(batchIDs), **summary, "items": len(items),
+        "elapsedSeconds": round((datetime.now(timezone.utc) - startedAt).total_seconds(), 3),
         "status": "staged"})
     spark.stop()
     return 0
 
 
+def parsePositiveInteger(text: str) -> int:
+    value = int(text)
+    if value < 1:
+        raise argparse.ArgumentTypeError("debe ser un entero >= 1")
+    return value
+
+
 if __name__ == "__main__":
-    parser = argparse.ArgumentParser(description="Prepara la publicación de un lote (E2-4, E2-5, E2-8).")
+    parser = argparse.ArgumentParser(description="Prepara la publicación de uno o varios lotes (E2-4, E2-5, E2-8).")
     parser.add_argument("--sourceName", default="medicitasOltp")
-    parser.add_argument("--batchID", help="Lote a (re)procesar; por defecto, el siguiente pendiente.")
+    parser.add_argument("--batchID", help="Lote a (re)procesar; por defecto, los siguientes pendientes.")
+    parser.add_argument("--maxBatches", type=parsePositiveInteger, default=1,
+                        help="Máximo de lotes pendientes consecutivos por publicación (por defecto 1).")
     parser.add_argument("--runLabel", help="Identificador de la ejecución de Airflow, para el registro.")
     parser.add_argument("--injectFailureAt", choices=failureInjectionPoints)
     arguments = parser.parse_args()
-    sys.exit(runStage(arguments.sourceName, arguments.batchID, arguments.runLabel, arguments.injectFailureAt))
+    if arguments.batchID and arguments.maxBatches > 1:
+        parser.error("--batchID reprocesa un solo lote: no se combina con --maxBatches > 1.")
+    sys.exit(runStage(arguments.sourceName, arguments.batchID, arguments.maxBatches, arguments.runLabel,
+                      arguments.injectFailureAt))

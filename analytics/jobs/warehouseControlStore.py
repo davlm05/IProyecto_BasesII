@@ -1,11 +1,6 @@
 # =============================================================================
 # E2-2, E2-6, E2-8 · Estado de aplicación al warehouse (base analyticsControl)
 # =============================================================================
-# Toda transición de una publicación pasa por aquí. Las dos reglas que
-# sostienen la pregunta rectora:
-#   - una publicación solo se vuelve visible si se preparó y validó completa;
-#   - el estado de dimensiones avanza en la MISMA transacción que marca la
-#     publicación como publicada, así no puede quedar uno sin el otro.
 import json
 import os
 from datetime import datetime
@@ -14,7 +9,6 @@ from pathlib import Path
 import psycopg
 from psycopg.rows import dict_row
 
-# E2-6 · Candado consultivo por origen: dos tareas del warehouse no se solapan.
 warehouseAdvisoryLockBase = 2_026_000_100
 
 activeStatuses = ("staging", "staged", "validated", "publishing")
@@ -54,28 +48,44 @@ def acquireWarehouseLock(connection: psycopg.Connection, sourceName: str) -> Non
 # -----------------------------------------------------------------------------
 def readCommittedBatch(connection: psycopg.Connection, sourceName: str, batchID: str) -> dict | None:
     return connection.execute(
-        'SELECT "batchID", "toChangeSequenceInclusive", "batchPath" FROM "extractionBatches" '
+        'SELECT "batchID", "fromChangeSequenceExclusive", "toChangeSequenceInclusive", "batchPath" '
+        'FROM "extractionBatches" '
         "WHERE \"sourceName\" = %s AND \"batchID\" = %s AND \"status\" = 'committed'",
         (sourceName, batchID),
     ).fetchone()
 
 
+publishedBatchCondition = (
+    'EXISTS (SELECT 1 FROM "warehousePublications" p WHERE p."sourceName" = b."sourceName" '
+    "AND p.\"status\" = 'published' AND b.\"batchID\" = ANY(p.\"batchIDs\"))"
+)
+
+
+def readPendingBatches(connection: psycopg.Connection, sourceName: str, maximumBatches: int) -> list[dict]:
+    candidates = connection.execute(
+        'SELECT b."batchID", b."fromChangeSequenceExclusive", b."toChangeSequenceInclusive", b."batchPath" '
+        'FROM "extractionBatches" b '
+        f"WHERE b.\"sourceName\" = %s AND b.\"status\" = 'committed' AND NOT {publishedBatchCondition} "
+        'ORDER BY b."toChangeSequenceInclusive", b."startedAt" LIMIT %s',
+        (sourceName, maximumBatches),
+    ).fetchall()
+    consecutive: list[dict] = []
+    for batch in candidates:
+        if consecutive and batch["fromChangeSequenceExclusive"] != consecutive[-1]["toChangeSequenceInclusive"]:
+            break
+        consecutive.append(batch)
+    return consecutive
+
+
 def readNextPendingBatch(connection: psycopg.Connection, sourceName: str) -> dict | None:
-    # Orden de corte: los lotes se aplican en el orden en que se extrajeron.
-    return connection.execute(
-        'SELECT b."batchID", b."toChangeSequenceInclusive", b."batchPath" FROM "extractionBatches" b '
-        "WHERE b.\"sourceName\" = %s AND b.\"status\" = 'committed' AND NOT EXISTS ("
-        '  SELECT 1 FROM "warehousePublications" p WHERE p."batchID" = b."batchID" '
-        "  AND p.\"sourceName\" = b.\"sourceName\" AND p.\"status\" = 'published') "
-        'ORDER BY b."toChangeSequenceInclusive", b."startedAt" LIMIT 1',
-        (sourceName,),
-    ).fetchone()
+    pending = readPendingBatches(connection, sourceName, 1)
+    return pending[0] if pending else None
 
 
 def isBatchPublished(connection: psycopg.Connection, sourceName: str, batchID: str) -> bool:
     return connection.execute(
-        'SELECT EXISTS (SELECT 1 FROM "warehousePublications" WHERE "sourceName" = %s '
-        "AND \"batchID\" = %s AND \"status\" = 'published') AS published",
+        f'SELECT {publishedBatchCondition} AS published FROM (SELECT %s::text AS "sourceName", '
+        '%s::text AS "batchID") b',
         (sourceName, batchID),
     ).fetchone()["published"]
 
@@ -112,18 +122,16 @@ def readWarehouseState(connection: psycopg.Connection, sourceName: str) -> dict 
 
 def registerPublicationStarted(connection: psycopg.Connection, publication: dict) -> None:
     connection.execute(
-        'INSERT INTO "warehousePublications" ("publicationID", "sourceName", "batchID", "isReprocess", '
-        '"status", "batchToChangeSequence", "batchCutAt", "stagingPath", "runLabel") '
-        "VALUES (%(publicationID)s, %(sourceName)s, %(batchID)s, %(isReprocess)s, 'staging', "
-        "%(batchToChangeSequence)s, %(batchCutAt)s, %(stagingPath)s, %(runLabel)s)",
-        publication,
+        'INSERT INTO "warehousePublications" ("publicationID", "sourceName", "batchID", "batchIDs", "batchCount", '
+        '"isReprocess", "status", "batchToChangeSequence", "batchCutAt", "stagingPath", "runLabel") '
+        "VALUES (%(publicationID)s, %(sourceName)s, %(batchID)s, %(batchIDs)s, %(batchCount)s, %(isReprocess)s, "
+        "'staging', %(batchToChangeSequence)s, %(batchCutAt)s, %(stagingPath)s, %(runLabel)s)",
+        {**publication, "batchCount": len(publication["batchIDs"])},
     )
 
 
 def registerPublicationStaged(connection: psycopg.Connection, publicationID: str, summary: dict,
                               items: list[dict]) -> None:
-    # La lista de particiones y el paso a "staged" van juntos: no existe una
-    # publicación preparada sin su registro completo de particiones.
     with connection.transaction():
         for item in items:
             connection.execute(
@@ -167,7 +175,6 @@ def markItemCompleted(connection: psycopg.Connection, publicationID: str, tableN
 
 
 def completePublication(connection: psycopg.Connection, publication: dict) -> None:
-    # E2-8 · Publicación y estado de dimensiones en una sola transacción.
     with connection.transaction():
         transitionPublication(connection, publication["publicationID"], "publishing", "published", "publishedAt")
         if publication["appliesDimensions"]:

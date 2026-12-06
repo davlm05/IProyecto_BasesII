@@ -1,11 +1,6 @@
 # =============================================================================
 # E2-2, E2-3 · Punto de control y registro de lotes (base analyticsControl)
 # =============================================================================
-# Toda escritura de estado pasa por aquí. La regla que sostiene E2-2 está en
-# commitBatchAndAdvanceCheckpoint: el lote pasa a "committed" y el punto de
-# control avanza en UNA transacción, y solo si el punto de control sigue donde
-# empezó la ventana; un extractor atrasado o duplicado no puede retrocederlo ni
-# saltarse cambios.
 import os
 from pathlib import Path
 
@@ -44,8 +39,6 @@ def ensureControlSchema(connection: psycopg.Connection) -> None:
 
 
 def acquireExtractionLock(connection: psycopg.Connection) -> None:
-    # E2-6 · Candado de sesión: se libera solo al cerrar la conexión, también
-    # si el proceso muere. No espera: una segunda ejecución falla de inmediato.
     isAcquired = connection.execute(
         "SELECT pg_try_advisory_lock(%s)", (extractionAdvisoryLockKey,)
     ).fetchone()[0]
@@ -84,9 +77,6 @@ def registerBatchWritten(connection: psycopg.Connection, batchID: str, toChangeS
 
 def commitBatchAndAdvanceCheckpoint(connection: psycopg.Connection, batchID: str,
                                     fromChangeSequence: int, toChangeSequence: int) -> None:
-    # E2-2 · Única transacción que vuelve un lote visible para el ETL y mueve
-    # el punto de control. El UPDATE condicionado al valor previo es un
-    # control optimista: si otro proceso lo movió, no se avanza nada.
     with connection.transaction():
         connection.execute(
             'INSERT INTO "extractionCheckpoints" ("sourceName", "lastChangeSequence", "lastBatchID") '

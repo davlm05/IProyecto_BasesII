@@ -1,10 +1,6 @@
 -- =============================================================================
 -- MediCitas · Etapa 2 · Estado de control de la extracción (base analyticsControl)
 -- =============================================================================
--- E2-2 · El punto de control vive FUERA del OLTP (la cuenta de extracción no
--- escribe en el origen) y en una base transaccional: avanzar el punto de
--- control y cerrar el lote ocurren en la MISMA transacción, así no puede
--- quedar uno sin el otro. Idempotente: el extractor lo aplica en cada ejecución.
 
 -- -----------------------------------------------------------------------------
 -- E2-2 · Último "changeSequence" extraído con éxito, por origen
@@ -19,10 +15,6 @@ CREATE TABLE IF NOT EXISTS "extractionCheckpoints" (
 -- -----------------------------------------------------------------------------
 -- E2-3 · Registro de lotes: cada intento deja rastro, también los fallidos
 -- -----------------------------------------------------------------------------
--- Ciclo: started → written → committed. Un lote solo está LISTO para el ETL
--- en "committed" (archivos completos, validados, publicados y con el punto de
--- control avanzado). "failed" = error controlado; "abandoned" = escritura
--- interrumpida descartada en la recuperación.
 CREATE TABLE IF NOT EXISTS "extractionBatches" (
     "batchID"                     text        PRIMARY KEY,
     "sourceName"                  text        NOT NULL,

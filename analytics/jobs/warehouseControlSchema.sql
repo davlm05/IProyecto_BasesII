@@ -1,18 +1,10 @@
 -- =============================================================================
 -- MediCitas · Etapa 2 · Estado de aplicación al warehouse (base analyticsControl)
 -- =============================================================================
--- E2-2 · La aplicación de un lote al warehouse tiene su PROPIO estado, separado
--- del de extracción ("extractionBatches"): un lote extraído y confirmado puede
--- estar pendiente, en curso o publicado en el warehouse, y se reintenta sin
--- volver a extraerlo. Idempotente: los jobs lo aplican en cada ejecución.
 
 -- -----------------------------------------------------------------------------
 -- E2-6, E2-8 · Una publicación = un intento de aplicar un lote
 -- -----------------------------------------------------------------------------
--- Ciclo: staging → staged → validated → publishing → published.
--- "abandoned": preparación interrumpida o reemplazada, nunca visible.
--- "failed": la validación rechazó lo preparado; nada se publicó.
--- Las cantidades son el registro por ejecución que pide E2-6.
 CREATE TABLE IF NOT EXISTS "warehousePublications" (
     "publicationID"         text        PRIMARY KEY,
     "sourceName"            text        NOT NULL,
@@ -39,8 +31,6 @@ CREATE TABLE IF NOT EXISTS "warehousePublications" (
     "failureReason"         text
 );
 
--- E2-6 · A lo sumo una publicación en curso por origen: el motor impide dos
--- cargas solapadas aunque falle el control de concurrencia de Airflow.
 CREATE UNIQUE INDEX IF NOT EXISTS "warehousePublicationsOneActive"
     ON "warehousePublications" ("sourceName")
     WHERE "status" IN ('staging', 'staged', 'validated', 'publishing');
@@ -48,9 +38,6 @@ CREATE UNIQUE INDEX IF NOT EXISTS "warehousePublicationsOneActive"
 -- -----------------------------------------------------------------------------
 -- E2-8 · Registro de particiones pendientes y completadas de cada publicación
 -- -----------------------------------------------------------------------------
--- Una fila por partición del hecho o de la cuarentena, y por dimensión
--- completa ("partitionValue" = ''). La publicación solo termina cuando todas
--- están "completed"; una caída deja aquí exactamente lo que falta.
 CREATE TABLE IF NOT EXISTS "warehousePublicationItems" (
     "publicationID"    text        NOT NULL REFERENCES "warehousePublications" ("publicationID"),
     "tableName"        text        NOT NULL,
@@ -67,9 +54,6 @@ CREATE TABLE IF NOT EXISTS "warehousePublicationItems" (
 -- -----------------------------------------------------------------------------
 -- §5, E2-8 · Hasta qué lote se aplicaron las instantáneas de dimensiones
 -- -----------------------------------------------------------------------------
--- Una instantánea de un lote anterior o igual no se vuelve a comparar: así un
--- reproceso no reabre ni revierte la historia del SCD. "dimensionCutAt" es la
--- cota inferior del inicio de vigencia de una versión nueva.
 CREATE TABLE IF NOT EXISTS "warehouseState" (
     "sourceName"                text        PRIMARY KEY,
     "dimensionToChangeSequence" bigint      NOT NULL,
@@ -78,3 +62,13 @@ CREATE TABLE IF NOT EXISTS "warehouseState" (
     "lastPublicationID"         text        NOT NULL,
     "updatedAt"                 timestamptz NOT NULL DEFAULT now()
 );
+
+-- -----------------------------------------------------------------------------
+-- E2-6, E2-8 · Una publicación puede aplicar varios lotes consecutivos
+-- -----------------------------------------------------------------------------
+ALTER TABLE "warehousePublications" ADD COLUMN IF NOT EXISTS "batchIDs" text[];
+ALTER TABLE "warehousePublications" ADD COLUMN IF NOT EXISTS "batchCount" integer;
+UPDATE "warehousePublications" SET "batchIDs" = ARRAY["batchID"], "batchCount" = 1
+ WHERE "batchIDs" IS NULL;
+CREATE INDEX IF NOT EXISTS "warehousePublicationsBatchIDs"
+    ON "warehousePublications" USING gin ("batchIDs");

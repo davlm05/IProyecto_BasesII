@@ -1,21 +1,6 @@
 # =============================================================================
 # E2-8, CA4 · Publicación recuperable de particiones (tarea "carga" del DAG)
 # =============================================================================
-# Protocolo (ModeloDimensional.md §4, Publicacion.md):
-#   1. La publicación validada pasa a "publishing" y se CIERRA la compuerta:
-#      las vistas de consumo que la respetan fallan en lugar de mostrar un
-#      estado mezclado.
-#   2. Por cada partición o dimensión pendiente: rename del directorio de
-#      _staging a su ubicación versionada (atómico, mismo volumen) y ALTER
-#      TABLE ... SET LOCATION; se marca "completed" en analyticsControl.
-#   3. Marca de última carga, publicación "published" + estado de dimensiones
-#      en una transacción, y se ABRE la compuerta.
-# Ningún archivo publicado se sobrescribe: cada publicación escribe en un
-# directorio nuevo y el anterior queda intacto hasta la limpieza.
-# Recuperación: cualquier tarea que encuentre una publicación en "publishing"
-# la completa (rueda hacia adelante) antes de hacer otra cosa. Es seguro
-# porque lo preparado ya se validó completo; mientras tanto la compuerta sigue
-# cerrada, así las consultas no se habilitan hasta terminar (E2-8).
 import argparse
 import os
 import shutil
@@ -36,7 +21,6 @@ failureInjectionPoints = ("afterFirstItem", "beforeComplete")
 
 
 def simulateCrashIf(isRequested: bool, point: str) -> None:
-    # CA4 · Caída real (sin limpieza ni rollback ordenado), no una excepción.
     if isRequested:
         print(f"warehouseFailureInjected {point}", flush=True)
         os._exit(75)
@@ -71,7 +55,6 @@ def publishItem(spark, source: WarehouseSource, item: dict) -> None:
 
 
 def writeLoadStatus(spark, source: WarehouseSource, publication: dict) -> None:
-    # E2-9 · Marca de la última carga completada que muestra el dashboard.
     targetPath = source.tableDirectory(loadStatusTable) / f"publication={publication['publicationID']}"
     if not (targetPath / "_SUCCESS").exists():
         frame = spark.createDataFrame(
@@ -115,10 +98,9 @@ def recoverInterruptedPublication(spark, control, source: WarehouseSource) -> st
         finishPublication(spark, control, source, active)
         controlStore.emitRunSummary("recovery", {
             "sourceName": source.sourceName, "publicationID": active["publicationID"],
-            "batchID": active["batchID"], "recoveredItems": recoveredItems, "status": "published"})
+            "batchID": active["batchID"], "batchIDs": active["batchIDs"], "batchCount": active["batchCount"],
+            "recoveredItems": recoveredItems, "status": "published"})
         return active["publicationID"]
-    # Sin publicación en curso la compuerta debe estar abierta (p. ej. tras
-    # una caída entre completar el registro y abrirla).
     setQueryGate(spark, source, isOpen=True)
     return None
 
@@ -141,6 +123,7 @@ def runPublication(sourceName: str, injectFailureAt: str | None) -> int:
                                f"{publication['status']}, no validada: no se publica.")
         controlStore.emitRunSummary("publish", {"sourceName": sourceName, "status": status,
                                                 "recoveredPublicationID": recoveredID})
+        spark.stop()
         return 0
 
     controlStore.transitionPublication(control, publication["publicationID"], "validated", "publishing",
@@ -152,7 +135,8 @@ def runPublication(sourceName: str, injectFailureAt: str | None) -> int:
 
     controlStore.emitRunSummary("publish", {
         "sourceName": sourceName, "publicationID": publication["publicationID"],
-        "batchID": publication["batchID"], "publishedItems": publishedItems,
+        "batchID": publication["batchID"], "batchIDs": publication["batchIDs"],
+        "batchCount": publication["batchCount"], "publishedItems": publishedItems,
         "appliedCount": publication["appliedCount"], "affectedPartitions": publication["affectedPartitions"],
         "elapsedSeconds": round((datetime.now(timezone.utc) - startedAt).total_seconds(), 3),
         "status": "published"})

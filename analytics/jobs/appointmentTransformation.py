@@ -1,8 +1,6 @@
 # =============================================================================
 # E2-5, E2-8 · Lectura, validación, cuarentena, deduplicación y hechos
 # =============================================================================
-# Todo el trabajo es DataFrame de Spark: el driver solo lee el manifiesto y
-# recoge listas pequeñas (meses afectados). Ningún bucle Python recorre citas.
 import json
 from pathlib import Path
 
@@ -21,6 +19,8 @@ from extraction.extractionSchema import (
 from jobs.warehouseSettings import dateDimensionEnd, dateDimensionStart
 
 appointmentKey = ["clinicID", "appointmentID"]
+
+batchProvenanceColumns = ["sourceBatchID", "sourceBatchOrder"]
 
 
 class BatchIntegrityError(RuntimeError):
@@ -49,8 +49,6 @@ def readVerifiedManifest(batchDirectory: Path) -> dict:
 
 
 def readRawEntity(spark, batchDirectory: Path, entity: ExtractionEntity) -> DataFrame:
-    # E2-5 · Esquema explícito: todo se lee como texto y se tipa después, para
-    # distinguir «vacío» de «mal formado» y poner cada caso en cuarentena.
     rawSchema = StructType([StructField(name, StringType(), True) for name in entity.columnNames()])
     frame = (spark.read.schema(rawSchema).option("header", True).option("mode", "FAILFAST")
              .option("encoding", "UTF-8").csv(f"file://{(batchDirectory / entity.fileName).as_posix()}"))
@@ -71,19 +69,26 @@ def typeEntityColumns(rawFrame: DataFrame, entity: ExtractionEntity) -> DataFram
     return rawFrame.select(*typed)
 
 
+def readBatchRangeAppointments(spark, batchDirectories: list[Path]) -> DataFrame:
+    frames = [readRawEntity(spark, directory, appointmentsEntity)
+              .withColumn("sourceBatchID", F.lit(directory.name))
+              .withColumn("sourceBatchOrder", F.lit(order))
+              for order, directory in enumerate(batchDirectories)]
+    combined = frames[0]
+    for frame in frames[1:]:
+        combined = combined.unionByName(frame)
+    return combined
+
+
 def readDimensionSnapshot(spark, batchDirectory: Path, entity: ExtractionEntity) -> DataFrame:
-    # Las instantáneas vienen de tablas con FK y NOT NULL en el OLTP y del
-    # extractor que ya las validó; aquí solo se tipan.
     return typeEntityColumns(readRawEntity(spark, batchDirectory, entity), entity)
 
 
 # -----------------------------------------------------------------------------
 # E2-5, CA5 · Validación con motivo de rechazo
 # -----------------------------------------------------------------------------
-# Un solo motivo por fila: el primero en este orden (ConjuntoControl.md §3).
 def classifyAppointments(rawAppointments: DataFrame, statusCodes: list[str], dimClinic: DataFrame,
                          dimProfessional: DataFrame, dimService: DataFrame) -> DataFrame:
-    """Devuelve las citas tipadas con "rejectionReason" (nulo = válida) y las SK resueltas."""
     typedColumns = []
     formatChecks = []
     for column in appointmentsEntity.columns:
@@ -96,16 +101,14 @@ def classifyAppointments(rawAppointments: DataFrame, statusCodes: list[str], dim
             formatChecks.append((F.col(rawName).isNotNull() & F.col(column.name).isNull(),
                                  f"invalidFormat:{column.name}"))
 
-    renamed = rawAppointments.select(*[F.col(name).alias(f"raw_{name}") for name in rawAppointments.columns])
+    renamed = rawAppointments.select(*[F.col(name).alias(f"raw_{name}") for name in appointmentsEntity.columnNames()],
+                                     *batchProvenanceColumns)
     typed = renamed.select("*", *typedColumns)
 
-    # E2-7 · Referencias contra las dimensiones vigentes del lote, siempre dentro
-    # de la misma clínica: un servicio de otra clínica no existe aquí.
     clinics = dimClinic.select("clinicID", "clinicSK", "timeZone")
     services = dimService.select("clinicID", "serviceID", "serviceSK")
     professionalKeys = dimProfessional.select("clinicID", "professionalID").distinct() \
         .withColumn("hasProfessional", F.lit(True))
-    # §5 · La versión del profesional vigente en el instante de la reserva.
     versions = dimProfessional.select(
         F.col("clinicID").alias("versionClinicID"), F.col("professionalID").alias("versionProfessionalID"),
         "professionalSK", "validFromUtc", "validToUtc")
@@ -143,21 +146,19 @@ def classifyAppointments(rawAppointments: DataFrame, statusCodes: list[str], dim
     return joined.withColumn("rejectionReason", reason).drop("hasProfessional")
 
 
-def buildQuarantineRows(classified: DataFrame, batchID: str) -> DataFrame:
+def buildQuarantineRows(classified: DataFrame) -> DataFrame:
     return (classified.filter(F.col("rejectionReason").isNotNull())
             .select(*[F.col(f"raw_{name}").alias(name) for name in appointmentsEntity.columnNames()],
-                    "rejectionReason", F.current_timestamp().alias("quarantinedAtUtc"),
-                    F.lit(batchID).alias("sourceBatchID")))
+                    "rejectionReason", F.current_timestamp().alias("quarantinedAtUtc"), "sourceBatchID"))
 
 
 # -----------------------------------------------------------------------------
-# E2-5, E2-8, CA3 · Deduplicación dentro del lote
+# E2-5, E2-8, CA3 · Deduplicación dentro de la publicación (uno o varios lotes)
 # -----------------------------------------------------------------------------
-# Por cita gana la mayor "changeSequence". Una copia exacta o una versión
-# menor dentro del mismo lote se descarta sin crear otro hecho.
 def keepLatestVersionPerAppointment(validAppointments: DataFrame) -> DataFrame:
     ranking = Window.partitionBy(*appointmentKey).orderBy(F.col("changeSequence").desc(),
-                                                          F.col("updatedAt").desc())
+                                                          F.col("updatedAt").desc(),
+                                                          F.col("sourceBatchOrder").desc())
     return (validAppointments.withColumn("versionRank", F.row_number().over(ranking))
             .filter("versionRank = 1").drop("versionRank"))
 
@@ -165,15 +166,12 @@ def keepLatestVersionPerAppointment(validAppointments: DataFrame) -> DataFrame:
 # -----------------------------------------------------------------------------
 # E2-7 · Filas del hecho (snapshot acumulativo)
 # -----------------------------------------------------------------------------
-def buildFactRows(latestAppointments: DataFrame, statuses: DataFrame, batchID: str) -> DataFrame:
-    # E2-8 · Vínculo inverso de la reprogramación: la original y la nueva
-    # llegan en el mismo lote (misma transacción en el OLTP).
+def buildFactRows(latestAppointments: DataFrame, statuses: DataFrame) -> DataFrame:
     reschedulingLinks = latestAppointments.filter(F.col("rescheduledToAppointmentID").isNotNull()).select(
         "clinicID", F.col("rescheduledToAppointmentID").alias("appointmentID"),
         F.col("appointmentID").alias("derivedRescheduledFrom"))
 
     def localTime(name: str):
-        # E2-5 · Hora de pared en la zona de la clínica (sesión en UTC).
         return F.from_utc_timestamp(F.col(name), F.col("timeZone"))
 
     def localDateKey(name: str):
@@ -199,14 +197,12 @@ def buildFactRows(latestAppointments: DataFrame, statuses: DataFrame, batchID: s
                 localTime("createdAt").alias("createdAtLocal"),
                 localTime("startAt").alias("scheduledStartLocal"),
                 "durationMinutes",
-                # E2-9d · Anticipación en horas entre creación y atención programada.
                 ((F.unix_micros("startAt") - F.unix_micros("createdAt")) / F.lit(3_600_000_000.0))
                 .alias("bookingLeadHours"),
                 "rescheduledToAppointmentID", "derivedRescheduledFrom",
                 F.col("changeSequence").alias("sourceChangeSequence"),
-                F.lit(batchID).alias("sourceBatchID"),
+                "sourceBatchID",
                 F.current_timestamp().alias("loadedAtUtc"),
-                # E2-7 · Partición: mes de atención en la hora local de la clínica.
                 F.date_format(localTime("startAt"), "yyyy-MM").alias("scheduledMonth"),
             ))
 
@@ -222,7 +218,6 @@ def selectAppliedFacts(incomingFacts: DataFrame, publishedFacts: DataFrame, fact
     return (incomingFacts.join(published, appointmentKey, "left")
             .filter(F.col("publishedChangeSequence").isNull()
                     | (F.col("sourceChangeSequence") > F.col("publishedChangeSequence")))
-            # El vínculo inverso se conserva si el lote ya no trae la original.
             .withColumn("rescheduledFromAppointmentID",
                         F.coalesce("derivedRescheduledFrom", "publishedRescheduledFrom"))
             .select(*factColumns, "publishedMonth"))
@@ -230,9 +225,6 @@ def selectAppliedFacts(incomingFacts: DataFrame, publishedFacts: DataFrame, fact
 
 def rebuildAffectedPartitions(publishedFacts: DataFrame, appliedFacts: DataFrame, affectedMonths: list[str],
                               factColumns: list[str]) -> DataFrame:
-    # E2-8 · Contenido previo de cada partición afectada, menos las citas que el
-    # lote reemplaza (estén donde estén), más sus versiones nuevas. Las citas
-    # que no cambiaron se conservan tal cual; las demás particiones no se leen.
     untouched = (publishedFacts.filter(F.col("scheduledMonth").isin(affectedMonths))
                  .join(appliedFacts.select(*appointmentKey), appointmentKey, "left_anti"))
     return untouched.select(*factColumns).unionByName(appliedFacts.select(*factColumns))

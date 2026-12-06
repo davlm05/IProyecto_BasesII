@@ -3,6 +3,7 @@ import io
 import json
 import re
 import subprocess
+import time
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from urllib.parse import urlencode
@@ -181,3 +182,80 @@ def tryQueryWarehouse(sql: str) -> tuple[int, list[dict[str, str | None]], str]:
     rows = [dict(zip(header, [None if value == "NULL" else value for value in line.split("\t")]))
             for line in lines[1:]]
     return result.returncode, rows, result.stdout + result.stderr
+
+
+# -----------------------------------------------------------------------------
+# E2-6 · Airflow: disparar el DAG por CLI y leer su resultado real
+# -----------------------------------------------------------------------------
+pipelineDagID = "medicitasWarehousePipeline"
+pipelineActiveStates = ("queued", "running")
+
+
+def runAirflowCommand(*arguments: str, timeoutSeconds: int = 120) -> subprocess.CompletedProcess:
+    result = runInContainer("airflowScheduler", "airflow", *arguments, timeoutSeconds=timeoutSeconds)
+    if result.returncode != 0:
+        raise RuntimeError(f"airflow {' '.join(arguments)} falló: {result.stderr[-2000:]}")
+    return result
+
+
+def listPipelineRuns() -> list[dict]:
+    output = runAirflowCommand("dags", "list-runs", "-d", pipelineDagID, "-o", "json").stdout
+    return json.loads(output[output.index("["):]) if "[" in output else []
+
+
+def readPipelineRunState(runID: str) -> str | None:
+    return next((run["state"] for run in listPipelineRuns() if run["run_id"] == runID), None)
+
+
+def waitForPipelineIdle(timeoutSeconds: int = 1800) -> None:
+    """Espera a que no haya ejecuciones activas (max_active_runs=1 las serializa de todas formas)."""
+    deadline = time.monotonic() + timeoutSeconds
+    while any(run["state"] in pipelineActiveStates for run in listPipelineRuns()):
+        if time.monotonic() > deadline:
+            raise TimeoutError("El DAG sigue con ejecuciones activas")
+        time.sleep(10)
+
+
+def setPipelinePaused(isPaused: bool) -> None:
+    runAirflowCommand("dags", "pause" if isPaused else "unpause", pipelineDagID)
+
+
+def isPipelinePaused() -> bool:
+    output = runAirflowCommand("dags", "details", pipelineDagID, "-o", "json").stdout
+    # La CLI devuelve el booleano como texto ("True"/"False").
+    return str(json.loads(output[output.index("["):])[0]["is_paused"]) == "True"
+
+
+def triggerPipelineRun(runID: str, conf: dict | None = None) -> None:
+    runAirflowCommand("dags", "trigger", pipelineDagID, "-r", runID, "-c", json.dumps(conf or {}))
+
+
+def waitForPipelineRun(runID: str, timeoutSeconds: int = 1800) -> str:
+    """Polling con límite hasta que la ejecución termine; devuelve su estado final."""
+    deadline = time.monotonic() + timeoutSeconds
+    while True:
+        state = readPipelineRunState(runID)
+        if state in ("success", "failed"):
+            return state
+        if time.monotonic() > deadline:
+            raise TimeoutError(f"La ejecución {runID} no terminó en {timeoutSeconds} s (estado {state})")
+        time.sleep(10)
+
+
+def runPipeline(runID: str, conf: dict | None = None, timeoutSeconds: int = 1800) -> str:
+    triggerPipelineRun(runID, conf)
+    return waitForPipelineRun(runID, timeoutSeconds)
+
+
+def readPipelineTaskStates(runID: str) -> dict[str, str | None]:
+    """Estado de cada tarea según Airflow (no según el DAG): base de la evidencia de E2-6."""
+    executionDate = next(run["execution_date"] for run in listPipelineRuns() if run["run_id"] == runID)
+    output = runAirflowCommand("tasks", "states-for-dag-run", pipelineDagID, executionDate, "-o", "json").stdout
+    rows = json.loads(output[output.index("["):])
+    return {row["task_id"]: row["state"] for row in rows}
+
+
+def readPipelineRunRecord(runID: str) -> dict | None:
+    """Fila de analyticsControl."pipelineRuns" leída como superusuario, no con el código probado."""
+    rows = queryControl(f'SELECT row_to_json(r) FROM "pipelineRuns" r WHERE "runID" = \'{runID}\'')
+    return json.loads(rows[0][0]) if rows else None

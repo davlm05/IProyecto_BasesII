@@ -1,10 +1,6 @@
 # =============================================================================
 # E2-7, E2-8, §5 · Dimensiones con claves sustitutas estables
 # =============================================================================
-# Las dimensiones se reconstruyen completas a partir de la versión publicada y
-# la instantánea del lote. Nunca se regeneran desde cero: una clave sustituta
-# ya asignada se conserva, y las nuevas son max(SK) + row_number() en orden de
-# clave de negocio, así repetir el lote produce exactamente las mismas claves.
 from pyspark.sql import DataFrame, Window
 from pyspark.sql import functions as F
 
@@ -49,9 +45,6 @@ def buildServiceDimension(currentDimension: DataFrame, servicesSnapshot: DataFra
 
 def mergeTypeOneDimension(currentDimension: DataFrame, snapshot: DataFrame, keyColumn: str,
                           businessKey: list[str]) -> DataFrame:
-    # Los atributos se sobrescriben con la instantánea (tipo 1) conservando la
-    # SK. Un miembro que ya no viene en la instantánea se conserva: algún
-    # hecho publicado puede apuntarle.
     columnOrder = currentDimension.columns
     keyMapping = currentDimension.select(keyColumn, *businessKey)
     matched = snapshot.join(keyMapping, businessKey, "left")
@@ -67,15 +60,6 @@ def mergeTypeOneDimension(currentDimension: DataFrame, snapshot: DataFrame, keyC
 # -----------------------------------------------------------------------------
 # §5 · SCD tipo 2 · profesional versionado por especialidad
 # -----------------------------------------------------------------------------
-# Instantánea vs. versión actual de cada ("clinicID", "professionalID"):
-#   - nuevo          → versión 1 vigente desde 1900;
-#   - misma especialidad → sin versión nueva (repetir el cambio no versiona);
-#   - otra especialidad  → se cierra la actual en T y se abre la siguiente en T,
-#     con T = greatest(updatedAt de la instantánea, corte del lote anterior
-#     aplicado). La cota impide que una versión nueva empiece antes de citas
-#     ya publicadas, así ningún hecho publicado cambia de versión.
-# Intervalos [desde, hasta) contiguos: cada instante cae en una sola versión.
-# fullName e isActive son tipo 1 y se sobrescriben en todas las versiones.
 def buildProfessionalDimension(currentDimension: DataFrame, professionalsSnapshot: DataFrame,
                                specialtiesSnapshot: DataFrame, previousCutAt, batchID: str) -> DataFrame:
     columnOrder = currentDimension.columns

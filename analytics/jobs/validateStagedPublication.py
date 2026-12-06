@@ -1,10 +1,6 @@
 # =============================================================================
 # E2-7, E2-8, §5 · Validación de lo preparado antes de sustituir lo visible
 # =============================================================================
-# Tarea "validación" del DAG. Hive Metastore no impone restricciones: aquí se
-# comprueban sobre el estado que QUEDARÍA publicado (particiones no tocadas +
-# lo preparado). Si una sola regla falla, la publicación pasa a "failed" y la
-# tarea falla: nada se publica y el warehouse visible queda como estaba.
 import argparse
 import sys
 from datetime import datetime, timezone
@@ -66,7 +62,6 @@ def collectProfessionalViolations(published: DataFrame, staged: DataFrame) -> di
         "professionalFirstVersionNotOpenStart": staged.filter(
             (F.col("versionNumber") == 1)
             & (F.col("validFromUtc") != F.lit(firstVersionValidFrom).cast("timestamp"))).count(),
-        # Reconstruir no pierde versiones ni cambia sus claves ni su inicio.
         "professionalHistoryLost": preserved.filter(
             F.col("new.professionalID").isNull()
             | (F.col("new.professionalID") != F.col("old.professionalID"))
@@ -88,6 +83,7 @@ def runValidation(sourceName: str) -> int:
     publication = controlStore.readActivePublication(control, sourceName)
     if publication is None:
         controlStore.emitRunSummary("validate", {"sourceName": sourceName, "status": "nothingToValidate"})
+        spark.stop()
         return 0
     if publication["status"] != "staged":
         raise RuntimeError(f"La publicación {publication['publicationID']} está en {publication['status']}.")
@@ -160,7 +156,8 @@ def runValidation(sourceName: str) -> int:
 
     failed = {rule: count for rule, count in violations.items() if count}
     summary = {"sourceName": sourceName, "publicationID": publication["publicationID"],
-               "batchID": publication["batchID"], "rulesChecked": len(violations), "violations": failed,
+               "batchID": publication["batchID"], "batchIDs": publication["batchIDs"],
+               "batchCount": publication["batchCount"], "rulesChecked": len(violations), "violations": failed,
                "elapsedSeconds": round((datetime.now(timezone.utc) - startedAt).total_seconds(), 3)}
     if failed:
         controlStore.transitionPublication(control, publication["publicationID"], "staged", "failed",

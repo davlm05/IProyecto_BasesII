@@ -1,10 +1,6 @@
 # =============================================================================
 # E2-7 · Estrella Parquet catalogada en Hive Metastore
 # =============================================================================
-# Esquemas explícitos de cada tabla (ModeloDimensional.md §3) y su DDL. Las
-# tablas son externas (LOCATION propio): cambiar la ubicación de una partición
-# o borrarla del catálogo nunca borra archivos, y eso es lo que permite
-# publicar en directorios nuevos y retroceder sin pérdida (E2-8).
 from pathlib import Path
 
 from jobs.warehouseSettings import WarehouseSource
@@ -32,7 +28,6 @@ factAppointmentColumns = """
     scheduledMonth string
 """
 
-# E2-7 · Obligatorios del hecho: los valida el ETL, no el catálogo.
 factRequiredColumns = (
     "clinicID", "appointmentID", "clinicSK", "professionalSK", "serviceSK", "creationDateSK",
     "scheduledDateSK", "appointmentStatusCode", "appointmentStatusName", "isFinalStatus", "createdAtUtc",
@@ -64,7 +59,6 @@ dimDateColumns = """
     yearMonth string, dayOfMonth int, dayOfWeek int, dayName string, isWeekend boolean
 """
 
-# E2-5 · La cuarentena conserva la fila tal como llegó (texto) más el motivo.
 quarantineColumns = """
     clinicID string, appointmentID string, professionalID string, serviceID string,
     appointmentStatusPK string, startAt string, endAt string, durationMinutes string,
@@ -79,7 +73,6 @@ loadStatusColumns = """
     lastToChangeSequence bigint, publishedAtUtc timestamp
 """
 
-# Tablas que se publican completas en cada publicación que aplica dimensiones.
 wholeTableColumns = {
     dimClinicTable: dimClinicColumns,
     dimServiceTable: dimServiceColumns,
@@ -122,11 +115,6 @@ def ensureWarehouseCatalog(spark, source: WarehouseSource) -> None:
 # -----------------------------------------------------------------------------
 # E2-8, CA4 · Compuerta de consultas durante publicación y recuperación
 # -----------------------------------------------------------------------------
-# Dos directorios fijos con una fila cada uno (abierta / cerrada). Abrir o
-# cerrar es un ALTER TABLE ... SET LOCATION: un solo cambio en el metastore.
-# Contrato con la capa de consumo (analítica, fuera de este módulo): toda vista
-# expuesta cruza con esta tabla y falla con raise_error si está cerrada, así
-# ninguna consulta ve una publicación a medias (Publicacion.md §4).
 def ensureQueryGate(spark, source: WarehouseSource) -> None:
     from pyspark.sql import Row
 
